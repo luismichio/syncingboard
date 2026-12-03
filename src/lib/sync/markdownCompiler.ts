@@ -43,23 +43,35 @@ function isSafeHref(raw: string): boolean {
 function formatInlineMiroHtml(rawLine: string): string {
   let text = escapeHtml(rawLine);
 
+  // Protect inline code and links from bold/italic passes (prevents underscores in
+  // identifiers like `GITHUB_CLIENT_ID` or URLs like /my_file_name from turning into <em>).
+  const placeholders: string[] = [];
+  const stash = (html: string): string => {
+    const idx = placeholders.length;
+    placeholders.push(html);
+    return `\u0000SB${idx}\u0000`;
+  };
+
+  // Inline code: `code` (protected first so markdown chars inside code stay literal)
+  text = text.replace(/`([^`]+)`/g, (_m, code: string) => stash(`<strong>${code}</strong>`));
+
   // Links: [label](url)
   text = text.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, label: string, url: string) => {
     const cleanUrl = url.replace(/&amp;/g, '&').trim();
     if (!isSafeHref(cleanUrl)) return label;
-    return `<a href="${escapeHtml(cleanUrl)}">${label}</a>`;
+    return stash(`<a href="${escapeHtml(cleanUrl)}">${label}</a>`);
   });
 
-  // Inline code: `code`
-  text = text.replace(/`([^`]+)`/g, '<strong>$1</strong>');
-
-  // Bold: **text** or __text__
+  // Bold: **text** or word-bounded __text__
   text = text.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  text = text.replace(/__([^_]+)__/g, '<strong>$1</strong>');
+  text = text.replace(/(^|[^\w])__([^_\s](?:[^_]*[^_\s])?)__(?=$|[^\w])/g, '$1<strong>$2</strong>');
 
-  // Italic: *text* or _text_
+  // Italic: *text* or word-bounded _text_ (CommonMark: intra-word snake_case stays literal)
   text = text.replace(/(?<!\*)\*([^*]+)\*(?!\*)/g, '<em>$1</em>');
-  text = text.replace(/(?<!_)_([^_]+)_(?!_)/g, '<em>$1</em>');
+  text = text.replace(/(^|[^\w])_([^_\s](?:[^_]*[^_\s])?)_(?=$|[^\w])/g, '$1<em>$2</em>');
+
+  // Restore protected code & link placeholders
+  text = text.replace(/\u0000SB(\d+)\u0000/g, (_m, idx: string) => placeholders[Number(idx)] ?? '');
 
   return text;
 }
