@@ -11,6 +11,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [0.18.2] - 2026-12-03
+
+### Fixed
+- **Miro Markdown Intra-Word Underscore Rendering (`src/lib/sync/markdownCompiler.ts`)** — enforced CommonMark word boundaries on `_italic_` and `__bold__` and protected inline code spans and link targets before emphasis compilation so identifiers like `foo_bar_baz` or `GITHUB_CLIENT_ID` stay literal instead of rendering as italic ("Thin") in Miro.
+- **SyncingBridge Hybrid Cloud Control Channel Stability (`src/app/api/ably/token/route.ts`, `src/lib/sync/companionRelayClient.ts`, `src/app/miro-plugin/page.tsx`, `src/app/figjam-mirror/page.tsx`)** — added Tauri WebView CORS headers and an `OPTIONS` handler to `/api/ably/token`, allowed `tabId=syncingbridge` to cleanly take over existing Figma companion sessions (fixing `409 companion_conflict`), passed `pairingId` into background bridge health checks (fixing toggle flip-off), deduplicated concurrent Ably connects, and kept Miro's Ably socket open in `ably-bridge` mode so live selections and global hotkeys fire reliably.
+
+### Changed
+- **Setup & SyncingBridge Documentation (`doc/setup.md`, `README.md`, `doc/faq.md`, `tauri-bridge/README.md`)** — linked the SyncingBoard GitHub App install URL, documented hybrid Ably control mode vs. local zero-Ably mode, and added optional GitHub OAuth environment variables to the `.env.local` template.
+
 ## [0.18.1] - 2026-11-25
 
 ### Added
