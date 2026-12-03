@@ -143,7 +143,7 @@ export function initAblyCloudBridge(): void {
       await publishResponse(channel, requestId, {
         ok: true,
         status: 'ok',
-        version: '0.18.1',
+        version: '0.18.2',
         figmaConnected: Boolean(activePairingId),
         miroConnected: true,
         sessions: 1,
