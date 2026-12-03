@@ -27,6 +27,19 @@ describe('markdownCompiler', () => {
       expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
       expect(html).toContain('click');
     });
+
+    it('preserves intra-word underscores in identifiers, inline code, and URLs while supporting word-bounded _italic_', () => {
+      const md =
+        'Set `GITHUB_CLIENT_ID` and foo_bar_baz from [my_doc](https://example.com/a_b_c) with _real italic_ and __real bold__.';
+      const html = compileToMiroHtml(md);
+      expect(html).toContain('<strong>GITHUB_CLIENT_ID</strong>');
+      expect(html).toContain('foo_bar_baz');
+      expect(html).not.toContain('<em>CLIENT</em>');
+      expect(html).not.toContain('<em>bar</em>');
+      expect(html).toContain('<a href="https://example.com/a_b_c">my_doc</a>');
+      expect(html).toContain('<em>real italic</em>');
+      expect(html).toContain('<strong>real bold</strong>');
+    });
   });
 
   describe('compileToCharacterRanges', () => {
