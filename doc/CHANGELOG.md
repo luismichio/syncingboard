@@ -11,6 +11,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Changed
+- **Penpot `2.21.0` Plugin API Lifecycle Adoption (`public/penpot-companion-plugin.js`)** — awaited `penpot.waitForLayoutUpdate()` (timeout-guarded) after cross-page navigation before `shape.export()`, skipped redundant `openPage` navigation on same-page exports, and awaited `penpot.waitForSave()` after Penpot GitHub Docs text writes so changes flush durably to Penpot's backend.
+
+### Fixed
+- **Penpot Multi-User & Reinstall-Safe GitHub Docs Bindings (`public/penpot-companion-plugin.js`)** — switched GitHub Docs shape metadata from per-install `setPluginData('syncboard-git', ...)` to shared-namespace `setSharedPluginData('syncingboard', 'syncboard-git', ...)` (with read fallback to legacy `getPluginData`) so teammates, reinstalled plugins, and dev/prod/self-hosted instances can all see and sync the same bound Penpot text shapes.
+- **Penpot GitHub Docs Sync Local-Edit Revert (`src/companion-core/penpotDocs.ts`, `public/penpot-companion-ui.html`)** — omitted `If-None-Match` ETag short-circuit on explicit **Sync Selected** and **Sync All Bound Docs** so locally edited Penpot `Text` shapes cleanly revert to canonical GitHub Markdown.
+
 ## [0.18.3] - 2026-12-06
 
 ### Added

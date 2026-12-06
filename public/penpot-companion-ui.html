@@ -2437,13 +2437,12 @@
       const targetSectionId = selectedSectionSelect?.value || meta.sectionId || "*";
       const branchChanged = targetBranch !== (meta.githubBranch || "main");
       const sectionChanged = targetSectionId !== (meta.sectionId || "*");
-      const skipEtag = branchChanged || sectionChanged;
       syncSelectedBtn.disabled = true;
       setStatus(`Syncing "${sectionChanged ? targetSectionId : meta.sectionHeading || meta.sectionId}" (${targetBranch})...`);
       try {
         const doc = await fetchDoc(
           meta.githubUrl,
-          skipEtag ? void 0 : meta.etag,
+          void 0,
           branchChanged ? targetBranch : void 0
         );
         if ("unchanged" in doc) {
@@ -2602,8 +2601,7 @@
         let updated = 0;
         let unchanged = 0;
         for (const [url, list] of byUrl.entries()) {
-          const sameEtag = list[0].meta?.etag && list.every((item) => item.meta?.etag === list[0].meta?.etag);
-          const doc = await fetchDoc(url, sameEtag ? list[0].meta?.etag : void 0);
+          const doc = await fetchDoc(url, void 0);
           if ("unchanged" in doc) {
             unchanged += list.length;
             continue;

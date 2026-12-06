@@ -538,13 +538,13 @@ export function initPenpotDocs(): void {
     const targetSectionId = selectedSectionSelect?.value || meta.sectionId || '*';
     const branchChanged = targetBranch !== (meta.githubBranch || 'main');
     const sectionChanged = targetSectionId !== (meta.sectionId || '*');
-    const skipEtag = branchChanged || sectionChanged;
     syncSelectedBtn.disabled = true;
     setStatus(`Syncing "${sectionChanged ? targetSectionId : meta.sectionHeading || meta.sectionId}" (${targetBranch})...`);
     try {
+      // Omit If-None-Match ETag on explicit Sync Selected so locally edited Penpot Text shapes revert cleanly
       const doc = await fetchDoc(
         meta.githubUrl,
-        skipEtag ? undefined : meta.etag,
+        undefined,
         branchChanged ? targetBranch : undefined
       );
       if ('unchanged' in doc) {
@@ -719,9 +719,8 @@ export function initPenpotDocs(): void {
       let updated = 0;
       let unchanged = 0;
       for (const [url, list] of byUrl.entries()) {
-        const sameEtag =
-          list[0].meta?.etag && list.every((item) => item.meta?.etag === list[0].meta?.etag);
-        const doc = await fetchDoc(url, sameEtag ? list[0].meta?.etag : undefined);
+        // Omit If-None-Match ETag on explicit Sync All so locally edited Penpot Text shapes revert cleanly
+        const doc = await fetchDoc(url, undefined);
         if ('unchanged' in doc) {
           unchanged += list.length;
           continue;

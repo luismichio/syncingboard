@@ -35,6 +35,37 @@ penpot.on('themechange', (theme) => {
   sendTheme();
 });
 
+const SHARED_PLUGIN_NAMESPACE = 'syncingboard';
+const GIT_PLUGIN_DATA_KEY = 'syncboard-git';
+
+function readGitPluginData(shape) {
+  if (!shape || typeof shape !== 'object') return null;
+  try {
+    if (typeof shape.getSharedPluginData === 'function') {
+      const shared = shape.getSharedPluginData(SHARED_PLUGIN_NAMESPACE, GIT_PLUGIN_DATA_KEY);
+      if (shared) return JSON.parse(shared);
+    }
+    if (typeof shape.getPluginData === 'function') {
+      const legacy = shape.getPluginData(GIT_PLUGIN_DATA_KEY);
+      if (legacy) return JSON.parse(legacy);
+    }
+  } catch {
+    // ignore invalid metadata
+  }
+  return null;
+}
+
+function writeGitPluginData(shape, meta) {
+  if (!shape || typeof shape !== 'object' || !meta) return;
+  const serialized = JSON.stringify(meta);
+  if (typeof shape.setSharedPluginData === 'function') {
+    shape.setSharedPluginData(SHARED_PLUGIN_NAMESPACE, GIT_PLUGIN_DATA_KEY, serialized);
+  }
+  if (typeof shape.setPluginData === 'function') {
+    shape.setPluginData(GIT_PLUGIN_DATA_KEY, serialized);
+  }
+}
+
 function broadcastSelection() {
   try {
     const list = penpot.selection;
@@ -52,14 +83,7 @@ function broadcastSelection() {
       selId = item.id;
       selName = item.name || 'Untitled Shape';
       selType = item.type || null;
-      try {
-        if (typeof item.getPluginData === 'function') {
-          const raw = item.getPluginData('syncboard-git');
-          if (raw) selGitMeta = JSON.parse(raw);
-        }
-      } catch {
-        // ignore invalid metadata
-      }
+      selGitMeta = readGitPluginData(item);
       if (item.selrect) {
         selWidth = Math.round(item.selrect.width || 0);
         selHeight = Math.round(item.selrect.height || 0);
@@ -74,14 +98,7 @@ function broadcastSelection() {
         if (shape) {
           selName = shape.name || 'Untitled Shape';
           selType = shape.type || null;
-          try {
-            if (typeof shape.getPluginData === 'function') {
-              const raw = shape.getPluginData('syncboard-git');
-              if (raw) selGitMeta = JSON.parse(raw);
-            }
-          } catch {
-            // ignore
-          }
+          selGitMeta = readGitPluginData(shape);
           if (shape.selrect) {
             selWidth = Math.round(shape.selrect.width || 0);
             selHeight = Math.round(shape.selrect.height || 0);
@@ -175,12 +192,33 @@ async function findShapeById(shapeId) {
   return null;
 }
 
+async function waitForPenpotLayout(timeoutMs = 3000) {
+  if (typeof penpot.waitForLayoutUpdate !== 'function') return;
+  try {
+    await Promise.race([
+      penpot.waitForLayoutUpdate(),
+      new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  } catch (_) {}
+}
+
+async function waitForPenpotSave(timeoutMs = 5000) {
+  if (typeof penpot.waitForSave !== 'function') return;
+  try {
+    await Promise.race([
+      penpot.waitForSave(),
+      new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  } catch (_) {}
+}
+
 async function exportShapeBuffer(shapeId, format, scale) {
   // Preload: if the shape is on a different page, navigate there so WASM
   // has the shape data cached and export is instant (<1s) instead of a
   // 10-60s main-thread freeze. After export, navigate back to the original
   // page so the user's workspace is not disrupted.
   const originalPageId = penpot.currentPage ? penpot.currentPage.id : null;
+  let switchedPage = false;
   if (typeof penpot.openPage === 'function' && originalPageId) {
     const allPages = penpot.pages || (penpot.currentFile && penpot.currentFile.pages);
     if (allPages && Array.isArray(allPages)) {
@@ -190,6 +228,8 @@ async function exportShapeBuffer(shapeId, format, scale) {
           const found = page.getShapeById(shapeId);
           if (found) {
             await penpot.openPage(page);
+            switchedPage = true;
+            await waitForPenpotLayout();
             break;
           }
         }
@@ -212,7 +252,7 @@ async function exportShapeBuffer(shapeId, format, scale) {
   }
 
   // Navigate back after export data is fully captured in memory.
-  if (originalPageId && typeof penpot.openPage === 'function') {
+  if (switchedPage && originalPageId && typeof penpot.openPage === 'function') {
     await penpot.openPage(originalPageId).catch(() => {});
   }
 
@@ -461,15 +501,7 @@ penpot.ui.onMessage(async (message) => {
         : [];
       const found = [];
       for (const s of textShapes) {
-        let meta = null;
-        try {
-          if (typeof s.getPluginData === 'function') {
-            const raw = s.getPluginData('syncboard-git');
-            if (raw) meta = JSON.parse(raw);
-          }
-        } catch {
-          // ignore
-        }
+        const meta = readGitPluginData(s);
         const name = s.name || '';
         const hasConvention = /^#?git:/i.test(name);
         if (meta || hasConvention) {
@@ -521,9 +553,10 @@ penpot.ui.onMessage(async (message) => {
       if (message.meta && message.meta.sectionHeading) {
         shape.name = String(message.meta.sectionHeading);
       }
-      if (typeof shape.setPluginData === 'function' && message.meta) {
-        shape.setPluginData('syncboard-git', JSON.stringify(message.meta));
+      if (message.meta) {
+        writeGitPluginData(shape, message.meta);
       }
+      await waitForPenpotSave();
       penpot.selection = [shape];
       broadcastSelection();
       penpot.ui.sendMessage({
@@ -581,9 +614,10 @@ penpot.ui.onMessage(async (message) => {
       if (message.meta && message.meta.sectionHeading) {
         shape.name = String(message.meta.sectionHeading);
       }
-      if (typeof shape.setPluginData === 'function' && message.meta) {
-        shape.setPluginData('syncboard-git', JSON.stringify(message.meta));
+      if (message.meta) {
+        writeGitPluginData(shape, message.meta);
       }
+      await waitForPenpotSave();
 
       broadcastSelection();
       penpot.ui.sendMessage({
