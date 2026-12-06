@@ -79,6 +79,7 @@ export default function MiroPluginPage() {
     syncStatus,
     figmaInput,
     figmaNodeInfo,
+    figmaBatchNodes,
     isDetectingLocal,
     connectFigma,
     connectMiro,
@@ -220,7 +221,7 @@ export default function MiroPluginPage() {
         void importFigmaScreen(importFormat, importScale);
       },
       onReplace: () => {
-        if (isSyncing || !figmaNodeInfo || !miroToken) return;
+        if (isSyncing || !figmaNodeInfo || !miroToken || figmaBatchNodes.length > 1) return;
         void replaceSelectedWidget(
           'figma',
           figmaNodeInfo.fileKey,
@@ -238,6 +239,7 @@ export default function MiroPluginPage() {
   }, [
     isSyncing,
     figmaNodeInfo,
+    figmaBatchNodes.length,
     miroToken,
     importFormat,
     importScale,
@@ -641,6 +643,7 @@ export default function MiroPluginPage() {
             figmaToken={figmaToken}
             figmaInput={figmaInput}
             figmaNodeInfo={figmaNodeInfo}
+            figmaBatchNodes={figmaBatchNodes}
             isDetectingLocal={isDetectingLocal}
             parseFigmaLink={parseFigmaLink}
             detectLocalFigmaSelection={detectLocalFigmaSelection}

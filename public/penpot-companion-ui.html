@@ -739,11 +739,12 @@
     const obj = data;
     return typeof obj.tabId === "string" && (obj.event === "companion_transferred" || obj.event === "companion_evicted");
   }
-  function encodeSelectionStream(name, id, fileKey) {
+  function encodeSelectionStream(name, id, fileKey, items) {
     return {
       name: name || "",
       id,
       fileKey: fileKey || "",
+      ...Array.isArray(items) && items.length > 0 ? { items } : {},
       ts: Date.now()
     };
   }
@@ -1738,7 +1739,12 @@
         log(`Selected node: ${name}`);
         updateSelectionCard(d);
         if (currentPairingId && d && d.id) {
-          const streamPayload = encodeSelectionStream(d.name || "", d.id, d.fileKey || activeFileKey);
+          const streamPayload = encodeSelectionStream(
+            d.name || "",
+            d.id,
+            d.fileKey || activeFileKey,
+            Array.isArray(d.items) ? d.items : void 0
+          );
           if (activeTransport === "local" && localBridgeWs && localBridgeWs.readyState === WebSocket.OPEN) {
             localBridgeWs.send(JSON.stringify({
               action: "broadcast",

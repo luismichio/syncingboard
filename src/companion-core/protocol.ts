@@ -6,6 +6,7 @@ import {
   HostToCompanionMessage,
   RelayCommand,
   RelayCompanionEvent,
+  SelectionItemSummary,
   SelectionPayload,
   RelayResultPayload,
   StreamSelectionEvent,
@@ -53,12 +54,14 @@ export function isRelayCompanionEvent(data: unknown): data is RelayCompanionEven
 export function encodeSelectionStream(
   name: string,
   id: string,
-  fileKey: string
+  fileKey: string,
+  items?: SelectionItemSummary[]
 ): StreamSelectionEvent {
   return {
     name: name || '',
     id,
     fileKey: fileKey || '',
+    ...(Array.isArray(items) && items.length > 0 ? { items } : {}),
     ts: Date.now(),
   };
 }

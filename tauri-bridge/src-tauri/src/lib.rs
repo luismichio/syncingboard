@@ -31,9 +31,9 @@ struct HotkeyConfig {
 impl Default for HotkeyConfig {
     fn default() -> Self {
         Self {
-            import: "CommandOrControl+Shift+I".to_string(),
-            replace: "CommandOrControl+Shift+R".to_string(),
-            sync: "CommandOrControl+Shift+S".to_string(),
+            import: "CommandOrControl+Alt+Shift+I".to_string(),
+            replace: "CommandOrControl+Alt+Shift+R".to_string(),
+            sync: "CommandOrControl+Alt+Shift+S".to_string(),
         }
     }
 }
@@ -191,7 +191,24 @@ fn hotkeys_config_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
 fn load_hotkeys_from_disk(app: &tauri::AppHandle) -> HotkeyConfig {
     if let Some(path) = hotkeys_config_path(app) {
         if let Ok(content) = std::fs::read_to_string(&path) {
-            if let Ok(cfg) = serde_json::from_str::<HotkeyConfig>(&content) {
+            if let Ok(mut cfg) = serde_json::from_str::<HotkeyConfig>(&content) {
+                // Auto-migrate legacy defaults that conflicted with Figma shortcuts
+                let mut migrated = false;
+                if cfg.import == "CommandOrControl+Shift+I" {
+                    cfg.import = "CommandOrControl+Alt+Shift+I".to_string();
+                    migrated = true;
+                }
+                if cfg.replace == "CommandOrControl+Shift+R" {
+                    cfg.replace = "CommandOrControl+Alt+Shift+R".to_string();
+                    migrated = true;
+                }
+                if cfg.sync == "CommandOrControl+Shift+S" {
+                    cfg.sync = "CommandOrControl+Alt+Shift+S".to_string();
+                    migrated = true;
+                }
+                if migrated {
+                    save_hotkeys_to_disk(app, &cfg);
+                }
                 return cfg;
             }
         }
@@ -1214,6 +1231,13 @@ async fn bridge_request_local(
     // conn_id = 0 denotes server-originated broadcast
     let _ = bcast_sender.send((0, msg));
 
+    // When multiple Figma files are open simultaneously, non-matching tabs reply
+    // immediately with NODE_NOT_IN_OPEN_FILE while the owning tab runs exportAsync().
+    // Wait until either a tab succeeds or all connected sources have reported a miss.
+    let expected_sources = (*state.sources_count.lock().await).max(1);
+    let mut not_in_file_misses: usize = 0;
+    let mut last_not_in_file: Option<serde_json::Value> = None;
+
     let wait_ms = timeout_ms.unwrap_or(15_000).clamp(1_000, 30_000);
     let result = tokio::time::timeout(std::time::Duration::from_millis(wait_ms), async {
         loop {
@@ -1230,6 +1254,17 @@ async fn bridge_request_local(
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("");
                             if req_id.is_empty() || resp_id.is_empty() || resp_id == req_id {
+                                let is_not_in_file = res_payload
+                                    .get("error")
+                                    .and_then(|v| v.as_str())
+                                    == Some("NODE_NOT_IN_OPEN_FILE");
+                                if is_not_in_file {
+                                    not_in_file_misses += 1;
+                                    last_not_in_file = Some(res_payload.clone());
+                                    if not_in_file_misses < expected_sources {
+                                        continue;
+                                    }
+                                }
                                 return Ok(res_payload.clone());
                             }
                         }
@@ -1244,7 +1279,13 @@ async fn bridge_request_local(
 
     match result {
         Ok(inner) => inner,
-        Err(_) => Err("Local Figma Companion request timed out".to_string()),
+        Err(_) => {
+            if let Some(miss_payload) = last_not_in_file {
+                Ok(miss_payload)
+            } else {
+                Err("Local Figma Companion request timed out".to_string())
+            }
+        }
     }
 }
 

@@ -5,11 +5,63 @@ import { decodeHtmlEntities } from '@/lib/decodeHtmlEntities';
 import { MiroAdapter } from './MiroAdapter';
 import { broadcastSyncActivity, exportFigmaNodeLocally, sendAblyBridgeCommand } from '@/lib/sync/companionRelayClient';
 import { getActiveBridgeTransport, updateMiroImageViaTauri } from '@/lib/sync/tauriBridgeClient';
+import { computeBatchImportPositions } from '@/lib/sync/batchLayout';
+import { LOCAL_FIGMA_BATCH_LIMIT } from '@/lib/sync/batchLimits';
 
 export interface FigmaNodeInfo {
   fileKey: string;
   nodeId: string;
   name: string;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
+
+function extractFigmaSelectionItems(payload: Record<string, unknown>): FigmaNodeInfo[] {
+  const defaultFileKey =
+    typeof payload.fileKey === 'string' && payload.fileKey.trim()
+      ? payload.fileKey.trim()
+      : 'unknown';
+
+  const rawItems = Array.isArray(payload.items) ? payload.items : null;
+  if (rawItems && rawItems.length > 0) {
+    const seen = new Set<string>();
+    const parsed: FigmaNodeInfo[] = [];
+    for (const entry of rawItems) {
+      if (!entry || typeof entry !== 'object') continue;
+      const obj = entry as Record<string, unknown>;
+      const nodeId = typeof obj.id === 'string' ? obj.id.trim() : '';
+      if (!nodeId || seen.has(nodeId)) continue;
+      seen.add(nodeId);
+      const fileKey =
+        typeof obj.fileKey === 'string' && obj.fileKey.trim()
+          ? obj.fileKey.trim()
+          : defaultFileKey;
+      const rawName = typeof obj.name === 'string' && obj.name ? obj.name : 'Figma Frame';
+      parsed.push({
+        fileKey,
+        nodeId,
+        name: decodeHtmlEntities(rawName),
+        x: typeof obj.x === 'number' && Number.isFinite(obj.x) ? obj.x : undefined,
+        y: typeof obj.y === 'number' && Number.isFinite(obj.y) ? obj.y : undefined,
+        width: typeof obj.width === 'number' && Number.isFinite(obj.width) ? obj.width : undefined,
+        height: typeof obj.height === 'number' && Number.isFinite(obj.height) ? obj.height : undefined,
+      });
+    }
+    if (parsed.length > 0) return parsed;
+  }
+
+  const id = typeof payload.id === 'string' ? payload.id.trim() : '';
+  if (!id) return [];
+  const rawName = typeof payload.name === 'string' && payload.name ? payload.name : 'Figma Frame';
+  return [
+    {
+      fileKey: defaultFileKey,
+      nodeId: id,
+      name: decodeHtmlEntities(rawName),
+    },
+  ];
 }
 
 /**
@@ -25,6 +77,7 @@ export function useFigmaImporter(
 ) {
   const [figmaInput, setFigmaInput] = useState<string>('');
   const [figmaNodeInfo, setFigmaNodeInfo] = useState<FigmaNodeInfo | null>(null);
+  const [figmaBatchNodes, setFigmaBatchNodes] = useState<FigmaNodeInfo[]>([]);
   const [isDetectingLocal, setIsDetectingLocal] = useState<boolean>(false);
   const lastManualUrlAtRef = useRef<number>(0);
   const isImportingRef = useRef<boolean>(false);
@@ -51,11 +104,13 @@ export function useFigmaImporter(
           if (res.ok) {
             const data = await res.json();
             if (data.name) {
-              setFigmaNodeInfo({
+              const resolvedNode: FigmaNodeInfo = {
                 fileKey: parsed.fileKey,
                 nodeId: parsed.nodeId,
                 name: decodeHtmlEntities(data.name),
-              });
+              };
+              setFigmaNodeInfo(resolvedNode);
+              setFigmaBatchNodes([resolvedNode]);
               return;
             }
           }
@@ -63,13 +118,16 @@ export function useFigmaImporter(
           console.error('Failed to fetch figma node name:', err);
         }
       }
-      setFigmaNodeInfo({
+      const fallbackNode: FigmaNodeInfo = {
         fileKey: parsed.fileKey,
         nodeId: parsed.nodeId,
         name: 'Pasted Screen',
-      });
+      };
+      setFigmaNodeInfo(fallbackNode);
+      setFigmaBatchNodes([fallbackNode]);
     } else {
       setFigmaNodeInfo(null);
+      setFigmaBatchNodes([]);
     }
   };
 
@@ -92,16 +150,17 @@ export function useFigmaImporter(
         timeoutMs: 8_000,
       });
 
-      const payload = data as { id?: string; name?: string; fileKey?: string } | null;
-      if (payload && payload.id && payload.fileKey) {
-        const safeDetectedName = payload.name ? decodeHtmlEntities(payload.name) : 'Figma Screen';
-        setFigmaNodeInfo({
-          fileKey: payload.fileKey,
-          nodeId: payload.id,
-          name: safeDetectedName,
-        });
-        setSyncStatusParent(`Detected Figma companion frame: "${safeDetectedName}"`);
-        void broadcastSyncActivity(pairingId, `Detected Figma frame: "${safeDetectedName}"`);
+      const payload = data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+      const items = payload ? extractFigmaSelectionItems(payload) : [];
+      if (items.length > 0 && items[0].fileKey !== 'unknown') {
+        setFigmaNodeInfo(items[0]);
+        setFigmaBatchNodes(items);
+        const label =
+          items.length > 1
+            ? `${items.length} Figma frames (starting with "${items[0].name}")`
+            : `"${items[0].name}"`;
+        setSyncStatusParent(`Detected Figma companion selection: ${label}`);
+        void broadcastSyncActivity(pairingId, `Detected Figma selection: ${label}`);
       } else {
         throw new Error('Figma companion returned empty selection. Make sure Figma is open and a frame is selected.');
       }
@@ -131,10 +190,142 @@ export function useFigmaImporter(
       const x = viewport.x + viewport.width / 2;
       const y = viewport.y + viewport.height / 2;
 
-      const fallbackName = figmaNodeInfo.name || figmaNodeInfo.nodeId;
-      const safeName = decodeHtmlEntities(fallbackName);
       const pairingId = localStorage.getItem('syncingboard_pairing_id') || '';
       const resolvedScale = scale ?? Number(localStorage.getItem('default_png_scale') || '1');
+      const isAblyBridge = isTauriMode && getActiveBridgeTransport() === 'ably-bridge';
+
+      // Batch import path (SyncingBridge-only — Community Cloud stays single-frame to protect Cloud quotas)
+      if (isTauriMode && pairingId && figmaBatchNodes.length > 1) {
+        if (figmaBatchNodes.length > LOCAL_FIGMA_BATCH_LIMIT) {
+          throw new Error(
+            `Max ${LOCAL_FIGMA_BATCH_LIMIT} Figma frames per SyncingBridge batch import — select fewer frames.`
+          );
+        }
+
+        const freshMiroToken = (await getValidToken('miro')) || miroToken;
+        const boardInfo = await miro.board.getInfo();
+        const positions = computeBatchImportPositions(figmaBatchNodes, { x, y });
+        let importedCount = 0;
+
+        for (let i = 0; i < figmaBatchNodes.length; i++) {
+          const item = figmaBatchNodes[i];
+          const itemSafeName = decodeHtmlEntities(item.name || item.nodeId);
+          const itemTitleTag = `${itemSafeName} [FigmaSync|${item.fileKey}|${item.nodeId}]`;
+          const pos = positions[i] ?? { x, y };
+
+          if (i > 0) {
+            await new Promise((resolve) => setTimeout(resolve, 250));
+          }
+          setSyncStatusParent(
+            `Importing ${i + 1}/${figmaBatchNodes.length}: "${itemSafeName}" via SyncingBridge...`,
+            'progress'
+          );
+
+          if (isAblyBridge) {
+            if (!freshMiroToken) {
+              throw new Error('Miro token missing. Connect Miro to import via SyncingBridge.');
+            }
+            const bridgeRes = await sendAblyBridgeCommand<{
+              ok?: boolean;
+              error?: string;
+              data?: { itemId?: string; name?: string };
+            }>(
+              pairingId,
+              {
+                type: 'create-image',
+                fileKey: item.fileKey,
+                nodeId: item.nodeId,
+                nodeName: itemSafeName,
+                title: itemTitleTag,
+                boardId: boardInfo.id,
+                miroToken: freshMiroToken,
+                format,
+                scale: resolvedScale,
+                x: pos.x,
+                y: pos.y,
+              },
+              30_000
+            );
+            if (!bridgeRes.ok || !bridgeRes.data?.itemId) {
+              throw new Error(
+                bridgeRes.error || `SyncingBridge batch import failed on "${itemSafeName}".`
+              );
+            }
+            const liveName = decodeHtmlEntities(bridgeRes.data.name || itemSafeName);
+            const liveTitleTag = `${liveName} [FigmaSync|${item.fileKey}|${item.nodeId}]`;
+            const widget = await miro.board.getById(bridgeRes.data.itemId).catch(() => null);
+            if (widget) {
+              widget.title = liveTitleTag;
+              await widget.setMetadata('figmaSync', {
+                fileKey: item.fileKey,
+                nodeId: item.nodeId,
+                nodeName: liveName,
+                format,
+                scale: resolvedScale,
+                platform: 'figma',
+              });
+              await widget.sync().catch(() => {});
+            }
+            importedCount += 1;
+          } else {
+            const localExport = await exportFigmaNodeLocally(pairingId, {
+              fileKey: item.fileKey,
+              nodeId: item.nodeId,
+              format,
+              scale: resolvedScale,
+            });
+            if (!localExport?.dataUrl) {
+              throw new Error(`SyncingBridge local export failed for "${itemSafeName}".`);
+            }
+            const placed = await new MiroAdapter(miro.board).createOrUpdate({
+              selection: {
+                hostId: '',
+                key: `${item.fileKey}|${item.nodeId}`,
+                title: itemTitleTag,
+                fileKey: item.fileKey,
+                nodeId: item.nodeId,
+                nodeName: itemSafeName,
+                format,
+                scale: resolvedScale,
+                platform: 'figma',
+              },
+              sourceUrl: localExport.dataUrl,
+              x: pos.x,
+              y: pos.y,
+            });
+            if (freshMiroToken && placed.id) {
+              void updateMiroImageViaTauri(
+                {
+                  boardId: boardInfo.id,
+                  itemId: placed.id,
+                  dataUrl: localExport.dataUrl,
+                  nodeName: itemSafeName,
+                  fileKey: item.fileKey,
+                  nodeId: item.nodeId,
+                  format,
+                  scale: resolvedScale,
+                },
+                freshMiroToken
+              ).catch(() => {});
+            }
+            importedCount += 1;
+          }
+        }
+
+        setSyncStatusParent(
+          `✓ Imported ${importedCount}/${figmaBatchNodes.length} frames via SyncingBridge (0 Cloud quota)!`,
+          'success'
+        );
+        void broadcastSyncActivity(
+          pairingId,
+          `Batch imported ${importedCount} Figma frames into Miro via SyncingBridge.`
+        );
+        setIsSyncingParent(false);
+        return;
+      }
+
+      const fallbackName = figmaNodeInfo.name || figmaNodeInfo.nodeId;
+      const safeName = decodeHtmlEntities(fallbackName);
       const titleTag = `${safeName} [FigmaSync|${figmaNodeInfo.fileKey}|${figmaNodeInfo.nodeId}]`;
       void broadcastSyncActivity(pairingId, `Importing "${safeName}" into Miro board...`);
 
@@ -142,7 +333,6 @@ export function useFigmaImporter(
 
       // Fast path 1 (hosted Miro Desktop / macOS / Chrome): ably-bridge atomic local export + Rust POST to Miro
       // (0 Figma REST calls, 0 Vercel calls, 0 Ably image bytes, 0 Community daily quota)
-      const isAblyBridge = isTauriMode && getActiveBridgeTransport() === 'ably-bridge';
       if (isAblyBridge && pairingId) {
         const freshMiroToken = (await getValidToken('miro')) || miroToken;
         if (freshMiroToken) {
@@ -351,19 +541,20 @@ export function useFigmaImporter(
 
   const applyLiveFigmaSelection = useCallback(
     (payload: Record<string, unknown>) => {
-      const id = typeof payload.id === 'string' ? payload.id.trim() : '';
-      if (!id) return;
+      const items = extractFigmaSelectionItems(payload);
+      if (items.length === 0) return;
       // Don't overwrite a manual URL paste for 10 seconds
       if (Date.now() - lastManualUrlAtRef.current < 10_000) return;
-      const fileKey =
-        typeof payload.fileKey === 'string' && payload.fileKey.trim()
-          ? payload.fileKey.trim()
-          : 'unknown';
-      const rawName = typeof payload.name === 'string' ? payload.name : 'Figma Frame';
-      const name = decodeHtmlEntities(rawName);
-      setFigmaNodeInfo({ fileKey, nodeId: id, name });
-      setFigmaInput(`https://www.figma.com/file/${fileKey}/?node-id=${encodeURIComponent(id)}`);
-      setSyncStatusParent(`Auto-detected: "${name}"`, 'info');
+      const primary = items[0];
+      setFigmaNodeInfo(primary);
+      setFigmaBatchNodes(items);
+      setFigmaInput(`https://www.figma.com/file/${primary.fileKey}/?node-id=${encodeURIComponent(primary.nodeId)}`);
+      setSyncStatusParent(
+        items.length > 1
+          ? `Auto-detected: ${items.length} frames ("${primary.name}" + ${items.length - 1} more)`
+          : `Auto-detected: "${primary.name}"`,
+        'info'
+      );
     },
     [setSyncStatusParent]
   );
@@ -371,6 +562,7 @@ export function useFigmaImporter(
   return {
     figmaInput,
     figmaNodeInfo,
+    figmaBatchNodes,
     isDetectingLocal,
     parseFigmaLink,
     detectLocalFigmaSelection,

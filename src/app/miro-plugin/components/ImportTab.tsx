@@ -51,6 +51,7 @@ figmaConnected?: boolean;
   figmaInput: string;
   figmaParseError?: string | null;
   figmaNodeInfo: FigmaNodeInfo | null;
+  figmaBatchNodes?: FigmaNodeInfo[];
   isDetectingLocal: boolean;
   parseFigmaLink: (url: string) => Promise<void>;
   detectLocalFigmaSelection: () => Promise<void>;
@@ -99,6 +100,7 @@ figmaConnected,
   figmaInput,
   figmaParseError,
   figmaNodeInfo,
+  figmaBatchNodes,
   isDetectingLocal,
   parseFigmaLink,
   detectLocalFigmaSelection,
@@ -205,16 +207,33 @@ figmaConnected,
                 )}
               </div>
 
-              {figmaNodeInfo && (
+              {figmaNodeInfo && (() => {
+                const selectedBatchCount = figmaBatchNodes && figmaBatchNodes.length > 1 ? figmaBatchNodes.length : 1;
+                const bridgeBatchCount = useTauri && selectedBatchCount > 1 ? selectedBatchCount : 1;
+                return (
                 <div className="p-3 bg-bg-card rounded border border-border-card mt-3">
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex-1 min-w-0">
-                      <div className="text-xs font-bold text-text-page truncate">
-                        {decodeHtmlEntities(figmaNodeInfo.name)}
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <div className="text-xs font-bold text-text-page truncate">
+                          {decodeHtmlEntities(figmaNodeInfo.name)}
+                        </div>
+                        {bridgeBatchCount > 1 && (
+                          <span className="shrink-0 text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-accent/15 text-accent border border-accent/30">
+                            +{bridgeBatchCount - 1} MORE
+                          </span>
+                        )}
                       </div>
                       <div className="text-[9px] font-mono text-text-muted truncate">
-                        File: {figmaNodeInfo.fileKey}
+                        {bridgeBatchCount > 1
+                          ? `${bridgeBatchCount} frames selected · File: ${figmaNodeInfo.fileKey}`
+                          : `File: ${figmaNodeInfo.fileKey}`}
                       </div>
+                      {!useTauri && selectedBatchCount > 1 && (
+                        <div className="text-[9px] font-mono text-text-muted mt-0.5">
+                          {selectedBatchCount} frames selected — enable SyncingBridge to batch import all.
+                        </div>
+                      )}
                     </div>
                     <button
                       onClick={() => parseFigmaLink(figmaInput)}
@@ -255,7 +274,11 @@ figmaConnected,
                     disabled={isSyncing}
                     className="w-full mt-3 font-mono font-bold text-xs py-2 rounded bg-accent text-bg-page hover:opacity-90 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
-                    {isSyncing ? 'PLACING...' : 'PLACE ON CANVAS'}
+                    {isSyncing
+                      ? 'PLACING...'
+                      : bridgeBatchCount > 1
+                        ? `PLACE ${bridgeBatchCount} FRAMES ON CANVAS`
+                        : 'PLACE ON CANVAS'}
                   </button>
 
                   {isAnyImageSelected && (
@@ -279,7 +302,7 @@ figmaConnected,
 
                   <button
                     onClick={() => {
-                      if (figmaNodeInfo) {
+                      if (figmaNodeInfo && selectedBatchCount <= 1) {
                         void replaceSelectedWidget(
                           'figma',
                           figmaNodeInfo.fileKey,
@@ -290,14 +313,20 @@ figmaConnected,
                         );
                       }
                     }}
-                    disabled={isSyncing || !figmaNodeInfo || !isAnyImageSelected}
+                    disabled={isSyncing || !figmaNodeInfo || !isAnyImageSelected || selectedBatchCount > 1}
+                    title={
+                      selectedBatchCount > 1
+                        ? 'Select a single Figma frame to replace a widget'
+                        : undefined
+                    }
                     className="w-full mt-2 font-mono font-bold text-xs py-2 rounded border border-accent text-accent bg-transparent hover:bg-accent hover:text-bg-page transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     REPLACE SELECTED
                   </button>
 
                                   </div>
-              )}
+                );
+              })()}
             </div>
           ) : (
             <div className="p-8 rounded-md border border-dashed border-border-card text-center text-xs text-text-muted py-12 my-auto">

@@ -23,10 +23,21 @@ export interface AblyTokenResponse {
   [key: string]: unknown;
 }
 
+export interface SelectionItemSummary {
+  id: string;
+  name?: string;
+  fileKey?: string;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
+
 export interface SelectionPayload {
   id: string;
   name?: string;
   fileKey?: string;
+  items?: SelectionItemSummary[];
   format?: 'png' | 'svg' | string;
   scale?: number;
   width?: number;
@@ -59,6 +70,7 @@ export interface StreamSelectionEvent {
   name: string;
   id: string;
   fileKey: string;
+  items?: SelectionItemSummary[];
   ts: number;
 }
 

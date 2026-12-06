@@ -884,6 +884,42 @@ function figjamSelectionSummary() {
   return { tracked, foreign };
 }
 
+// Serialize current Figma selection with descendant deduplication + absoluteBoundingBox
+// so SyncingBridge batch imports preserve exact relative frame layout in Miro while
+// staying 100% backward-compatible with single-item consumers (top-level id/name/fileKey).
+function serializeFigmaSelection(selection) {
+  if (!selection || selection.length === 0) return null;
+  const selectedIds = new Set(selection.map((n) => n.id));
+  const topLevel = selection.filter((node) => {
+    let cur = node.parent;
+    while (cur) {
+      if (selectedIds.has(cur.id)) return false;
+      cur = cur.parent;
+    }
+    return true;
+  });
+  const nodes = topLevel.length > 0 ? topLevel : [selection[0]];
+  const fileKey = resolveFileKey();
+  const items = nodes.map((n) => {
+    const box = n.absoluteBoundingBox || null;
+    return {
+      id: n.id,
+      name: n.name,
+      fileKey,
+      x: box && typeof box.x === 'number' ? box.x : (typeof n.x === 'number' ? n.x : undefined),
+      y: box && typeof box.y === 'number' ? box.y : (typeof n.y === 'number' ? n.y : undefined),
+      width: box && typeof box.width === 'number' ? box.width : (typeof n.width === 'number' ? n.width : undefined),
+      height: box && typeof box.height === 'number' ? box.height : (typeof n.height === 'number' ? n.height : undefined),
+    };
+  });
+  return {
+    id: items[0].id,
+    name: items[0].name,
+    fileKey,
+    items,
+  };
+}
+
 // Listen to selection changes on the active page: the mirror's Sync tab is
 // SELECTION-DRIVEN (like Miro) — the badge counts selected tracked mirrors
 // and cards show only the selected ones.
@@ -892,14 +928,12 @@ figma.on('selectionchange', () => {
   figma.ui.postMessage({ action: 'figjam-selection', tracked: sbSel.tracked, foreign: sbSel.foreign });
   // M3 relay-pull: in the Figma design editor, also stream the current
   // selection to the companion UI so it can publish it to the pairing
-  // channel (the FigJam mirror fills its Import card live).
+  // channel (the FigJam mirror / Miro sidebar fills its Import card live).
   if (EDITOR_TYPE === 'figma') {
-    const selection = figma.currentPage.selection;
+    const serialized = serializeFigmaSelection(figma.currentPage.selection);
     figma.ui.postMessage({
       action: 'selection-changed-locally',
-      data: selection[0]
-        ? { name: selection[0].name, id: selection[0].id, fileKey: resolveFileKey() }
-        : null,
+      data: serialized,
     });
   }
 });
@@ -1149,17 +1183,12 @@ figma.ui.onmessage = async (msg) => {
     }
     try {
       const selection = figma.currentPage.selection; // Synchronous read
+      const serialized = serializeFigmaSelection(selection);
       figma.ui.postMessage({
         action: 'selection-result',
         requestId: msg.requestId,
-        data: selection[0]
-          ? {
-              id: selection[0].id, // Keep raw ID with colons for Figma REST API
-              name: selection[0].name,
-              fileKey: resolveFileKey(),
-            }
-          : null,
-        selectionCount: selection.length,
+        data: serialized,
+        selectionCount: serialized ? serialized.items.length : 0,
       });
     } catch (err) {
       figma.ui.postMessage({

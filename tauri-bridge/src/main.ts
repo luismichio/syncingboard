@@ -221,9 +221,9 @@ function setupSettings() {
   if (btnHotkeysReset) {
     btnHotkeysReset.addEventListener('click', async () => {
       const defaults = {
-        import: 'CommandOrControl+Shift+I',
-        replace: 'CommandOrControl+Shift+R',
-        sync: 'CommandOrControl+Shift+S',
+        import: 'CommandOrControl+Alt+Shift+I',
+        replace: 'CommandOrControl+Alt+Shift+R',
+        sync: 'CommandOrControl+Alt+Shift+S',
       };
       if (hotkeyImportInput) hotkeyImportInput.value = toDisplayHotkey(defaults.import);
       if (hotkeyReplaceInput) hotkeyReplaceInput.value = toDisplayHotkey(defaults.replace);

@@ -20,13 +20,14 @@ We process minimal operational data to keep the service running, secure, and fun
 | **IP address** | Rate limiting & abuse prevention | Redis or in-memory counter | Minutes to hours (window TTL) | Legitimate interest (Art. 6(1)(f) GDPR) |
 | **OAuth state parameter** | CSRF protection during OAuth handshake | Redis `SET NX EX 300` | 5 minutes | Legitimate interest (security) |
 | **Relay response payload** | Transport buffer for Penpot companion plugin relay | Redis `SETEX` | 180 seconds | Contractual necessity (providing the relay feature) |
+| **Encrypted Miro OAuth token** | Prevent cross-device re-authentication when Miro rotates single-use refresh tokens | Redis `SET EX` (AES-256-GCM encrypted, keyed by `teamId:userId`) | Up to 60 days (deleted immediately on **Disconnect Miro**) | Contractual necessity (maintaining Miro API authorization) |
 | **Ably connection metadata** | WebSocket channel routing | Transient, not logged | Connection lifetime | Contractual necessity |
 | **Google Analytics** | Anonymous usage metrics (page views, feature interactions) | Google's servers | Per Google's policy | Consent (opt-in via cookie banner) |
 
 **We do NOT store:**
 - Your Figma, Penpot, Miro, or GitHub design files, frames, or private Markdown content
 - Your exported images or SVGs
-- Your Figma, Miro, or GitHub OAuth access/refresh tokens or Personal Access Tokens (stored only in your browser's `localStorage`; the hosted [SyncingBoard GitHub App](https://github.com/apps/syncingboard) requests read-only repository contents permission and can be scoped to individual repositories)
+- Your Figma or GitHub OAuth access/refresh tokens or Personal Access Tokens (stored only in your browser's `localStorage`; the hosted [SyncingBoard GitHub App](https://github.com/apps/syncingboard) requests read-only repository contents permission and can be scoped to individual repositories). Miro's rotating refresh token is stored AES-256-GCM encrypted in Upstash Redis (when configured) and deleted immediately when you click **Disconnect Miro**.
 - Your name, email, or account credentials
 - Any personal identification beyond IP address
 
@@ -58,7 +59,7 @@ The public documentation site uses Google Analytics (G-Q4W94QDWWC) to measure an
 | Service | What it processes | Data shared |
 |---------|-------------------|-------------|
 | **Ably** | WebSocket relay for companion plugin communication | Transient channel metadata, no design content retained |
-| **Upstash Redis** | Rate limiting, OAuth state, relay buffers | IP addresses, temporary state parameters (auto-deleted) |
+| **Upstash Redis** | Rate limiting, OAuth state, relay buffers, encrypted Miro OAuth token vault | IP addresses, temporary state parameters, AES-256-GCM encrypted Miro tokens (60-day TTL or deleted on Disconnect) |
 | **Vercel** | Serverless function execution | Standard Vercel logs (request path, timestamp, status code) |
 | **Google Analytics** | Anonymous page views (opt-in only) | Standard GA4 anonymous visit data |
 

@@ -110,6 +110,7 @@ export function useMiroPlugin(propagate: boolean = false, preserveSize: boolean 
   const {
     figmaInput,
     figmaNodeInfo,
+    figmaBatchNodes,
     isDetectingLocal,
     parseFigmaLink,
     detectLocalFigmaSelection,
@@ -329,6 +330,7 @@ export function useMiroPlugin(propagate: boolean = false, preserveSize: boolean 
     syncStatus,
     figmaInput,
     figmaNodeInfo,
+    figmaBatchNodes,
     isDetectingLocal,
     connectFigma,
     connectMiro,
