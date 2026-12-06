@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Added
+- **Server-Side Encrypted Miro Token Vault (`src/lib/miroTokenVault.ts`, `src/app/api/oauth/miro/vault/route.ts`, `src/app/api/oauth/miro/callback/route.ts`, `src/lib/tokens.ts`)** — stores rotating 60-day Miro OAuth refresh tokens AES-256-GCM encrypted in Upstash Redis keyed by `(teamId, userId)` (authenticated via Miro Web SDK's signed `miro.board.getIdToken()` JWT) with distributed Redis refresh locking. Eliminates forced Miro re-authentication across devices (Mac/Windows), browsers, and boards while keeping refresh tokens off client storage and shared `miro.board.storage`.
+
 ## [0.18.3] - 2026-12-06
 
 ### Fixed

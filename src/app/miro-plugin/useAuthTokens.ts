@@ -41,6 +41,7 @@ function normalizeTokenData(value: unknown): TokenData | null {
     refreshToken,
     expiresAt,
     teamId: typeof obj.teamId === 'string' ? obj.teamId : undefined,
+    vaultBacked: obj.vaultBacked === true ? true : undefined,
   };
 }
 

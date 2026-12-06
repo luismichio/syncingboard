@@ -3,6 +3,7 @@ export interface TokenData {
   refreshToken: string;
   expiresAt: number;
   teamId?: string;
+  vaultBacked?: boolean;
 }
 
 /**
@@ -95,6 +96,7 @@ function parseTokenData(raw: string): TokenData | null {
       refreshToken: typeof obj.refreshToken === 'string' ? obj.refreshToken : '',
       expiresAt: obj.expiresAt,
       teamId: typeof obj.teamId === 'string' ? obj.teamId : undefined,
+      vaultBacked: obj.vaultBacked === true ? true : undefined,
     };
   } catch {
     return null;
@@ -114,6 +116,12 @@ export async function saveToken(platform: TokenPlatform, data: TokenData): Promi
     localStorage.setItem(STORAGE_KEYS[platform], JSON.stringify(data));
   } catch (err) {
     console.error(`Failed to save ${platform} token in localStorage:`, err);
+  }
+
+  // Vault-backed Miro tokens are stored server-side per (teamId, userId), so skip
+  // shared Miro board storage to avoid cross-user leakage on collaborative boards.
+  if (platform === 'miro' && data.vaultBacked) {
+    return;
   }
 
   // Also persist to Miro board storage (survives browser cache clears).
@@ -177,8 +185,65 @@ export async function getToken(platform: TokenPlatform): Promise<TokenData | nul
   return null;
 }
 
+async function getMiroSdkIdToken(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  if (window.location?.pathname?.startsWith('/figjam-mirror')) return null;
+  const getIdToken = window.miro?.board?.getIdToken;
+  if (typeof getIdToken !== 'function') return null;
+  try {
+    const jwt = await withTimeout(getIdToken.call(window.miro!.board), 3000, 'miro.board.getIdToken');
+    return typeof jwt === 'string' && jwt.trim() ? jwt.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+async function fetchMiroTokenFromVault(): Promise<string | null> {
+  const idToken = await getMiroSdkIdToken();
+  if (!idToken) return null;
+
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const controller = new AbortController();
+    timeoutId = setTimeout(() => controller.abort(), REFRESH_TIMEOUT_MS);
+
+    const response = await fetch('/api/oauth/miro/vault', {
+      method: 'GET',
+      headers: {
+        'X-Miro-Id-Token': idToken,
+      },
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+
+    const rawData: unknown = await response.json();
+    if (!rawData || typeof rawData !== 'object') return null;
+    const data = rawData as Record<string, unknown>;
+    if (typeof data.accessToken !== 'string' || typeof data.expiresAt !== 'number') {
+      return null;
+    }
+
+    const updatedTokenData: TokenData = {
+      accessToken: data.accessToken,
+      refreshToken: '',
+      expiresAt: data.expiresAt,
+      teamId: typeof data.teamId === 'string' ? data.teamId : undefined,
+      vaultBacked: true,
+    };
+
+    await saveToken('miro', updatedTokenData);
+    broadcastRefreshedToken('miro', updatedTokenData.accessToken);
+    return updatedTokenData.accessToken;
+  } catch {
+    return null;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+}
+
 /**
- * Clears token data from both localStorage and Miro board storage.
+ * Clears token data from localStorage, Miro board storage, and (for Miro) the server vault.
  */
 export async function clearToken(platform: TokenPlatform): Promise<void> {
   if (typeof window === 'undefined') return;
@@ -188,6 +253,17 @@ export async function clearToken(platform: TokenPlatform): Promise<void> {
     localStorage.removeItem(STORAGE_KEYS[platform]);
   } catch (err) {
     console.error(`Failed to clear ${platform} token from localStorage:`, err);
+  }
+
+  if (platform === 'miro') {
+    const idToken = await getMiroSdkIdToken();
+    if (idToken) {
+      await fetch('/api/oauth/miro/vault', {
+        method: 'DELETE',
+        headers: { 'X-Miro-Id-Token': idToken },
+        cache: 'no-store',
+      }).catch(() => {});
+    }
   }
 
   // Also clear from Miro board storage.
@@ -322,12 +398,34 @@ async function performRefreshLocked(platform: TokenPlatform): Promise<string | n
 export async function getValidToken(platform: TokenPlatform): Promise<string | null> {
   const tokenData = await getToken(platform);
   if (!tokenData) {
+    if (platform === 'miro') {
+      const existing = inFlightRefreshes.get('miro');
+      if (existing) return existing;
+      const vaultPromise = fetchMiroTokenFromVault().finally(() => {
+        inFlightRefreshes.delete('miro');
+      });
+      inFlightRefreshes.set('miro', vaultPromise);
+      return vaultPromise;
+    }
     return null;
   }
 
   // If token is still fresh, return it immediately
   if (!isTokenExpiring(tokenData)) {
     return tokenData.accessToken;
+  }
+
+  // Vault-backed Miro tokens refresh server-side via the encrypted Redis vault
+  if (platform === 'miro' && (tokenData.vaultBacked || !tokenData.refreshToken)) {
+    const existing = inFlightRefreshes.get('miro');
+    if (existing) return existing;
+    const vaultPromise = fetchMiroTokenFromVault()
+      .then((fresh) => fresh ?? (Date.now() < tokenData.expiresAt ? tokenData.accessToken : null))
+      .finally(() => {
+        inFlightRefreshes.delete('miro');
+      });
+    inFlightRefreshes.set('miro', vaultPromise);
+    return vaultPromise;
   }
 
   // If we don't have a refresh token (provider omitted it), keep using access token
@@ -342,9 +440,18 @@ export async function getValidToken(platform: TokenPlatform): Promise<string | n
     return existing;
   }
 
-  const refreshPromise = performRefreshLocked(platform).finally(() => {
-    inFlightRefreshes.delete(platform);
-  });
+  const refreshPromise = performRefreshLocked(platform)
+    .then(async (refreshed) => {
+      if (refreshed) return refreshed;
+      // If another device rotated the Miro token into the server vault, recover seamlessly
+      if (platform === 'miro') {
+        return fetchMiroTokenFromVault();
+      }
+      return null;
+    })
+    .finally(() => {
+      inFlightRefreshes.delete(platform);
+    });
   inFlightRefreshes.set(platform, refreshPromise);
   return refreshPromise;
 }

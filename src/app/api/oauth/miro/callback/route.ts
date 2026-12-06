@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { withRateLimit } from '@/lib/rate-limit';
+import { isMiroVaultConfigured, saveMiroVaultToken } from '@/lib/miroTokenVault';
 
 /**
  * Read a cookie by name from the raw Cookie header. The provider redirect
@@ -202,15 +203,38 @@ ${HTML_HEAD}
       throw new Error(data.message || data.error_description || 'Miro token exchange failed');
     }
 
-    const { access_token, refresh_token, expires_in, team_id } = data;
+    const { access_token, refresh_token, expires_in, team_id, user_id } = data;
     const expiresAt = Date.now() + (expires_in || 3600) * 1000;
+    const accessTokenStr = typeof access_token === 'string' ? access_token : '';
+    const refreshTokenStr = typeof refresh_token === 'string' ? refresh_token : '';
+    const teamIdStr = typeof team_id === 'string' ? team_id : '';
+    const userIdStr = typeof user_id === 'string' ? user_id : '';
 
-    // Securely serialize the token structure to avoid string escaping injection vulnerabilities
+    // Persist the rotating 60-day refresh token in the encrypted server-side Redis vault
+    // keyed by (teamId, userId) so all devices, browsers, and boards share one token
+    // without invalidating each other on rotation.
+    let vaultBacked = false;
+    if (isMiroVaultConfigured() && accessTokenStr && teamIdStr && userIdStr) {
+      try {
+        vaultBacked = await saveMiroVaultToken(teamIdStr, userIdStr, {
+          accessToken: accessTokenStr,
+          refreshToken: refreshTokenStr,
+          expiresAt,
+          teamId: teamIdStr,
+        });
+      } catch {
+        vaultBacked = false;
+      }
+    }
+
+    // Securely serialize the token structure to avoid string escaping injection vulnerabilities.
+    // When vaultBacked is true, keep the 60-day refresh token server-side only.
     const tokenPayload = {
-      accessToken: typeof access_token === 'string' ? access_token : '',
-      refreshToken: typeof refresh_token === 'string' ? refresh_token : '',
+      accessToken: accessTokenStr,
+      refreshToken: vaultBacked ? '' : refreshTokenStr,
       expiresAt,
-      teamId: typeof team_id === 'string' ? team_id : '',
+      teamId: teamIdStr,
+      vaultBacked,
     };
 
     // Return the HTML payload that passes tokens to the browser client securely and statelessly

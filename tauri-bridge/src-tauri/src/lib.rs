@@ -341,7 +341,7 @@ pub fn run() {
             let tray_icon = tauri::include_image!("icons/tray-icon.png");
             let _tray = TrayIconBuilder::new()
                 .icon(tray_icon)
-                .icon_as_template(false)
+                .icon_as_template(cfg!(target_os = "macos"))
                 .menu(&menu)
                 .on_menu_event(|app, event| {
                     match event.id.as_ref() {
