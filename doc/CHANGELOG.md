@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [0.18.3] - 2026-12-06
+
+### Security
+- **Dependency Security Patches (43 Dependabot Alerts Resolved)** — bumped `tar` (`7.5.22` → `8.1.3`) across root and `tauri-bridge` workspaces, `cross-spawn` (`7.0.6` → `7.1.2`), `ws` (`8.21.0` → `8.23.1`), and the Rust `cookie` crate (`0.18.1` → `0.18.3`) in `tauri-bridge/src-tauri/Cargo.lock`.
+
 ## [0.18.2] - 2026-12-03
 
 ### Fixed
