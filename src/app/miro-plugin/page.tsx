@@ -139,11 +139,14 @@ export default function MiroPluginPage() {
     const wantsTauri = typeof window !== 'undefined' && localStorage.getItem('syncingboard_use_tauri') === 'true';
     if (!useTauri && !wantsTauri) return;
 
+    let consecutiveMisses = 0;
+
     const check = async () => {
       if (localStorage.getItem('syncingboard_use_tauri') !== 'true') return;
       const activePairing = pairingId || getOrCreatePairingId();
-      const health = await probeTauriBridge(3000, activePairing || undefined);
+      const health = await probeTauriBridge(4000, activePairing || undefined);
       if (health && health.status === 'ok') {
+        consecutiveMisses = 0;
         const nextTransport = health.transport ?? getActiveBridgeTransport() ?? 'local';
         setBridgeTransport(nextTransport);
         if (!useTauri) {
@@ -155,9 +158,14 @@ export default function MiroPluginPage() {
         }
         setFigmaConnected(health.figmaConnected === true);
       } else {
-        setUseTauri(false);
-        setBridgeTransport(null);
-        setFigmaConnected(false);
+        consecutiveMisses += 1;
+        // Require 2 consecutive failed probes before tearing down Bridge & live listeners
+        // so a single macOS WKWebView/network hiccup doesn't drop auto-selection.
+        if (consecutiveMisses >= 2) {
+          setUseTauri(false);
+          setBridgeTransport(null);
+          setFigmaConnected(false);
+        }
       }
     };
 
@@ -239,6 +247,8 @@ export default function MiroPluginPage() {
     syncSelectedScreens,
   ]);
 
+  const lastHotkeyAtRef = useRef<Record<string, number>>({});
+
   useEffect(() => {
     if (!useTauri || !pairingId || !bridgeTransport) return;
     let cancelled = false;
@@ -247,6 +257,11 @@ export default function MiroPluginPage() {
     void subscribeRelayLive(pairingId, 'figma', 'hotkey', (payload) => {
       if (cancelled) return;
       const action = typeof payload.action === 'string' ? payload.action : '';
+      if (!action) return;
+      const now = Date.now();
+      const prev = lastHotkeyAtRef.current[action] ?? 0;
+      if (now - prev < 1_000) return;
+      lastHotkeyAtRef.current[action] = now;
       if (action === 'import') hotkeyHandlersRef.current.onImport();
       else if (action === 'replace') hotkeyHandlersRef.current.onReplace();
       else if (action === 'sync') hotkeyHandlersRef.current.onSync();

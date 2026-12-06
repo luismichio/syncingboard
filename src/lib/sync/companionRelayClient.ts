@@ -262,13 +262,74 @@ function scheduleIdleClose(): void {
   }, RELAY_IDLE_CLOSE_MS);
 }
 
+interface ActiveLiveSub {
+  pairingId: string;
+  platform: 'figma' | 'penpot';
+  eventName: string;
+  listener: (msg: Ably.Message) => void;
+  channel: Ably.RealtimeChannel | null;
+}
+
+const activeLiveSubscriptions = new Set<ActiveLiveSub>();
+let liveResubscribeTimer: ReturnType<typeof setTimeout> | null = null;
+let liveResubscribeAttempt = 0;
+
+function clearLiveResubscribeTimer(): void {
+  if (liveResubscribeTimer) {
+    clearTimeout(liveResubscribeTimer);
+    liveResubscribeTimer = null;
+  }
+}
+
+function scheduleLiveResubscribe(): void {
+  if (activeLiveSubscriptions.size === 0 || liveResubscribeTimer) return;
+  liveResubscribeAttempt = Math.min(liveResubscribeAttempt + 1, 5);
+  const delayMs = Math.min(2_000 * Math.pow(2, liveResubscribeAttempt - 1), 15_000);
+  liveResubscribeTimer = setTimeout(() => {
+    liveResubscribeTimer = null;
+    if (activeLiveSubscriptions.size === 0) return;
+    const first = activeLiveSubscriptions.values().next().value as ActiveLiveSub | undefined;
+    if (!first) return;
+    void getAblyConnection(first.pairingId, first.platform)
+      .then(async (channel) => {
+        liveResubscribeAttempt = 0;
+        for (const sub of activeLiveSubscriptions) {
+          if (sub.pairingId === first.pairingId && sub.platform === first.platform && sub.channel !== channel) {
+            try {
+              await channel.subscribe(sub.eventName, sub.listener);
+              sub.channel = channel;
+            } catch {
+              // Will retry on next reconnect cycle
+            }
+          }
+        }
+      })
+      .catch(() => {
+        scheduleLiveResubscribe();
+      });
+  }, delayMs);
+}
+
 function invalidateConnection(client: Ably.Realtime): void {
   if (globalAblyClient !== client) return;
+  for (const sub of activeLiveSubscriptions) {
+    sub.channel = null;
+  }
   closeGlobalAblyConnection();
+  if (activeLiveSubscriptions.size > 0) {
+    scheduleLiveResubscribe();
+  }
 }
 
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', closeGlobalAblyConnection, { once: true });
+  window.addEventListener('online', () => {
+    if (activeLiveSubscriptions.size > 0 && !globalAblyClient) {
+      liveResubscribeAttempt = 0;
+      clearLiveResubscribeTimer();
+      scheduleLiveResubscribe();
+    }
+  });
 }
 
 async function getAblyConnection(
@@ -302,13 +363,13 @@ async function getAblyConnection(
   setRelayConnectionState('connecting');
   const sessionId = getRelaySessionId();
   const cacheKey = ablyTokenCacheKey(pairingId, platform, sessionId);
+  const tokenUrl =
+    '/api/ably/token?pairingId=' + encodeURIComponent(pairingId) +
+    '&platform=' + platform + '&client=miro&sessionId=' + encodeURIComponent(sessionId) +
+    identityQuery;
   let tokenDetails = getCachedAblyToken(cacheKey);
   if (!tokenDetails) {
     // R5: fetch once per 2h token per session; conflicts/capacity invalidate.
-    const tokenUrl =
-      '/api/ably/token?pairingId=' + encodeURIComponent(pairingId) +
-      '&platform=' + platform + '&client=miro&sessionId=' + encodeURIComponent(sessionId) +
-      identityQuery;
     const tokenResponse = await fetch(tokenUrl, { cache: 'no-store' });
     if (tokenResponse.status === 409) {
       invalidateAblyToken(cacheKey);
@@ -333,7 +394,22 @@ async function getAblyConnection(
     setCachedAblyToken(cacheKey, tokenDetails);
   }
   globalAblyClient = new Ably.Realtime({
-    token: tokenDetails as unknown as Ably.TokenDetails,
+    tokenDetails: tokenDetails as unknown as Ably.TokenDetails,
+    authCallback: async (_params, callback) => {
+      try {
+        invalidateAblyToken(cacheKey);
+        const refreshRes = await fetch(tokenUrl, { cache: 'no-store' });
+        if (!refreshRes.ok) {
+          callback(`HTTP ${refreshRes.status}`, null);
+          return;
+        }
+        const refreshed = (await refreshRes.json()) as Record<string, unknown>;
+        setCachedAblyToken(cacheKey, refreshed);
+        callback(null, refreshed as unknown as Ably.TokenDetails);
+      } catch (err: unknown) {
+        callback(err instanceof Error ? err.message : String(err), null);
+      }
+    },
   });
 
   globalAblyChannel = globalAblyClient.channels.get(`${prefix}:${pairingId}`);
@@ -514,9 +590,12 @@ export async function subscribeRelayLive(
       handler(data as Record<string, unknown>);
     }
   };
+  const subRecord: ActiveLiveSub = { pairingId, platform, eventName, listener, channel };
+  activeLiveSubscriptions.add(subRecord);
   try {
     await channel.subscribe(eventName, listener);
   } catch (err: unknown) {
+    activeLiveSubscriptions.delete(subRecord);
     liveSubscriptionCount = Math.max(0, liveSubscriptionCount - 1);
     if (liveSubscriptionCount === 0) {
       relayKeepAlive = false;
@@ -529,8 +608,12 @@ export async function subscribeRelayLive(
     if (unsubscribed) return;
     unsubscribed = true;
     active = false;
+    activeLiveSubscriptions.delete(subRecord);
+    if (activeLiveSubscriptions.size === 0) {
+      clearLiveResubscribeTimer();
+    }
     try {
-      void channel.unsubscribe(eventName, listener);
+      void (subRecord.channel ?? channel).unsubscribe(eventName, listener);
     } catch {
       // Ignore detach races.
     }

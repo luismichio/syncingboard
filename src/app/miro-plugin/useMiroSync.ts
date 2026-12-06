@@ -330,8 +330,21 @@ return;
                 }
                 continue;
               }
-            } catch {
-              // Fall back to cloud below if bridge command fails or frame is in a closed file
+              if (!bridgeRes.fallbackToCloud) {
+                throw new Error(
+                  bridgeRes.error ||
+                    'SyncingBridge sync failed. Check SyncingBridge log or toggle Bridge off to use Cloud.'
+                );
+              }
+              setSyncStatus(`"${item.nodeName}" not in open Figma file — syncing via Cloud...`);
+            } catch (bridgeErr: unknown) {
+              // Do NOT silently fall back to Cloud on Bridge timeout/disconnect (prevents unexpected Community quota burn)
+              const msg = bridgeErr instanceof Error ? bridgeErr.message : String(bridgeErr);
+              throw new Error(
+                msg.includes('SyncingBridge')
+                  ? msg
+                  : `SyncingBridge did not respond (${msg}). Check SyncingBridge connection or toggle Bridge off to use Cloud.`
+              );
             }
             if (!fallbackNodeIdsByGroup.has(groupKey)) {
               fallbackNodeIdsByGroup.set(groupKey, new Set());
