@@ -21,7 +21,7 @@ This roadmap outlines planned features, architecture expansions, and research ta
 * **Multi-Whiteboard Platform Expansion (Target Whiteboards):** Expand target whiteboard adapters beyond Miro to support Mural, Microsoft Whiteboard, Excalidraw, and tldraw.
 * ~~**FigJam Integration (Target Whiteboard)**~~ ✅ **Shipped in 0.16.1 (M1):** design screens sync into **FigJam** — Figma’s free-form whiteboard — as a first-class target alongside Miro, reusing the in-place / no-duplicates image model, the existing Figma OAuth, and Figma Companion pairing. Outstanding: FigJam-specific edge polish (PNG-only by design).
 * **Adobe UXP Companion:** Extender plugin for Adobe XD / Photoshop canvas surfaces.
-* ~~**Tauri SyncingBridge Core (Zero-Cloud Local Engine)**~~ ✅ **Shipped in 0.18.0:** Native Rust/Tauri v2 loopback broker (`ws://localhost:4401`), local Figma `exportAsync()`, 50 MB direct Miro image `PATCH`, 50-item local Figma batch cap, live Figma auto-detect, and configurable OS-wide global shortcuts (`Ctrl/Cmd+Shift+I/R/S`).
+* ~~**Tauri SyncingBridge Core (Zero-Cloud Local Engine)**~~ ✅ **Shipped in 0.18.0:** Native Rust/Tauri v2 loopback broker (`ws://localhost:4401`), local Figma `exportAsync()`, 50 MB direct Miro image `PATCH`, 50-item local Figma batch cap, live Figma auto-detect, and configurable OS-wide global shortcuts (`Ctrl/Cmd+Alt+Shift+I/R/S`).
 * **SyncingBridge Advanced Extensions (Planned):** Local LLM canvas assistants, CAD/ComfyUI file watchers, and two-way sync extensions.
 * **Additional Source Adapters:** Research adapters for UXPin, Framer, Lovable, and Stitch.
 * **Canva Source Adapter:** Research Canva for importing Canva design assets (posters, social cards, docs) into a whiteboard, as an extension of the Figma/Penpot source adapters.

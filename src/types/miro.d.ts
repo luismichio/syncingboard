@@ -42,6 +42,7 @@ interface MiroBoard {
     width?: number;
   }): Promise<MiroItem>;
   getInfo(): Promise<MiroBoardInfo>;
+  getIdToken?(): Promise<string>;
   ui: {
     on(event: string, callback: (event: unknown) => void): void;
     off(event: string, callback: (event: unknown) => void): void;

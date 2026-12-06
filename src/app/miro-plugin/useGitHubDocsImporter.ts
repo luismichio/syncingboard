@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { compileToMiroHtml } from '@/lib/sync/markdownCompiler';
+import {
+  compileToMiroHtml,
+  hashMiroRenderedContent,
+  MIRO_HTML_COMPILER_VERSION,
+} from '@/lib/sync/markdownCompiler';
 
 type SyncStatusType = 'info' | 'progress' | 'success' | 'error';
 
@@ -58,6 +62,8 @@ interface GitHubTextSyncMeta {
   sectionTitle: string;
   contentHash: string;
   etag?: string | null;
+  renderedHash?: string;
+  compilerVersion?: number;
 }
 
 const GITHUB_PAT_STORAGE_KEY = 'syncingboard_github_pat';
@@ -264,6 +270,8 @@ export function useGitHubDocsImporter(
         sectionTitle: resolved.title,
         contentHash: resolved.hash,
         etag: docData.etag,
+        renderedHash: hashMiroRenderedContent(widget.content || html),
+        compilerVersion: MIRO_HTML_COMPILER_VERSION,
       };
       if (widget.setMetadata) {
         await widget.setMetadata('syncingboard', meta);
@@ -298,7 +306,11 @@ export function useGitHubDocsImporter(
         return;
       }
 
-      target.content = compileToMiroHtml(resolved.markdown);
+      const compiledHtml = compileToMiroHtml(resolved.markdown);
+      target.content = compiledHtml;
+      if (target.sync) {
+        await target.sync();
+      }
       const meta: GitHubTextSyncMeta = {
         platform: 'github',
         url: docData.canonicalUrl,
@@ -306,6 +318,8 @@ export function useGitHubDocsImporter(
         sectionTitle: resolved.title,
         contentHash: resolved.hash,
         etag: docData.etag,
+        renderedHash: hashMiroRenderedContent(target.content || compiledHtml),
+        compilerVersion: MIRO_HTML_COMPILER_VERSION,
       };
       if (target.setMetadata) {
         await target.setMetadata('syncingboard', meta);
@@ -346,6 +360,8 @@ export function useGitHubDocsImporter(
               sectionTitle: typeof raw.sectionTitle === 'string' ? raw.sectionTitle : raw.sectionId,
               contentHash: typeof raw.contentHash === 'string' ? raw.contentHash : '',
               etag: typeof raw.etag === 'string' ? raw.etag : null,
+              renderedHash: typeof raw.renderedHash === 'string' ? raw.renderedHash : undefined,
+              compilerVersion: typeof raw.compilerVersion === 'number' ? raw.compilerVersion : undefined,
             },
           });
         }
@@ -363,9 +379,16 @@ export function useGitHubDocsImporter(
       let missing = 0;
 
       for (const { widget, meta } of boundWidgets) {
-        let payload = urlCache.get(meta.url);
+        const currentRenderedHash = hashMiroRenderedContent(widget.content || '');
+        const needsLocalRevert =
+          !meta.renderedHash ||
+          meta.renderedHash !== currentRenderedHash ||
+          meta.compilerVersion !== MIRO_HTML_COMPILER_VERSION;
+
+        const cacheKey = needsLocalRevert ? `${meta.url}|force` : meta.url;
+        let payload = urlCache.get(cacheKey);
         if (!payload) {
-          const res = await fetchDocByUrl(meta.url, meta.etag);
+          const res = await fetchDocByUrl(meta.url, needsLocalRevert ? null : meta.etag);
           if (res.status === 304) {
             payload = 'not_modified';
           } else if (res.data) {
@@ -373,7 +396,7 @@ export function useGitHubDocsImporter(
           } else {
             throw new Error(res.error || `Failed to fetch ${meta.url}`);
           }
-          urlCache.set(meta.url, payload);
+          urlCache.set(cacheKey, payload);
         }
 
         if (payload === 'not_modified') {
@@ -387,18 +410,24 @@ export function useGitHubDocsImporter(
           continue;
         }
 
-        if (resolved.hash === meta.contentHash) {
+        if (resolved.hash === meta.contentHash && !needsLocalRevert) {
           unchanged += 1;
           continue;
         }
 
-        widget.content = compileToMiroHtml(resolved.markdown);
+        const compiledHtml = compileToMiroHtml(resolved.markdown);
+        widget.content = compiledHtml;
+        if (widget.sync) {
+          await widget.sync();
+        }
         if (widget.setMetadata) {
           await widget.setMetadata('syncingboard', {
             ...meta,
             sectionTitle: resolved.title,
             contentHash: resolved.hash,
             etag: payload.etag,
+            renderedHash: hashMiroRenderedContent(widget.content || compiledHtml),
+            compilerVersion: MIRO_HTML_COMPILER_VERSION,
           });
         }
         if (widget.sync) {

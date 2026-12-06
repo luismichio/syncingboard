@@ -45,7 +45,7 @@ SyncingBoard is deliberately built as a stateless proxy engine for key technical
 
 While statelessness delivers maximum privacy and zero infrastructure overhead, it involves deliberate technical trade-offs:
 
-* **Client-Scoped Sessions:** OAuth tokens live in client-side Miro board metadata; clearing browser data or moving to an un-paired browser requires re-authenticating.
+* **Hybrid OAuth Token Storage:** Figma and GitHub OAuth tokens live in browser `localStorage` (stateless). When Upstash Redis is configured, Miro's rotating 60-day `refresh_token` is stored **AES-256-GCM encrypted** server-side keyed by `(teamId, userId)` — authenticated via Miro Web SDK's signed `miro.board.getIdToken()` JWT with distributed refresh locking — so users stay signed in across devices (Mac/Windows), browsers, and boards without invalidating each other on rotation. Self-hosted setups without Redis automatically fall back to client-side storage.
 * **Payload Constraints:** Without server-side cloud storage (S3), cloud-mode image transfers travel via serverless HTTP response bodies and are subject to host payload limits (4.5MB on Vercel). Running the optional **SyncingBridge (Local)** desktop app bypasses Vercel completely with a **50MB** direct Rust → Miro `PATCH` pipeline and local Figma `exportAsync()`.
 * **No Historical Sync Activity:** SyncingBoard retains no historical user activity logs, past sync dashboards, or permanent audit histories.
 

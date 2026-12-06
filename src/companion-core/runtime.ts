@@ -876,7 +876,12 @@ export function initCompanionRuntime(options: CompanionRuntimeOptions): void {
 
       // Stream selection for live relay-pull
       if (currentPairingId && d && d.id) {
-        const streamPayload = encodeSelectionStream(d.name || '', d.id, d.fileKey || activeFileKey);
+        const streamPayload = encodeSelectionStream(
+          d.name || '',
+          d.id,
+          d.fileKey || activeFileKey,
+          Array.isArray(d.items) ? d.items : undefined
+        );
         if (activeTransport === 'local' && localBridgeWs && localBridgeWs.readyState === WebSocket.OPEN) {
           localBridgeWs.send(JSON.stringify({
             action: 'broadcast',

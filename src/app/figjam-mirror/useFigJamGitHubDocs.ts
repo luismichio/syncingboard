@@ -320,11 +320,9 @@ export function useFigJamGitHubDocs(
       let updated = 0;
       let unchanged = 0;
       for (const [url, urlItems] of byUrl.entries()) {
-        const allSameEtag =
-          urlItems.length > 0 &&
-          urlItems[0].etag &&
-          urlItems.every((i) => i.etag === urlItems[0].etag);
-        const result = await fetchDocPayload(url, allSameEtag ? urlItems[0].etag : undefined);
+        // Always fetch canonical Markdown on explicit Sync Selected (omit If-None-Match ETag)
+        // so locally edited FigJam text widgets cleanly revert to match GitHub.
+        const result = await fetchDocPayload(url, undefined);
         if ('unchanged' in result) {
           unchanged += urlItems.length;
           continue;

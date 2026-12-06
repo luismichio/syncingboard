@@ -371,6 +371,10 @@ For testing and coding on your local machine (commands work on Windows, macOS, a
    GITHUB_CLIENT_SECRET=your_github_client_secret
    # Leave blank for GitHub App (read-only Contents); omit to default to `repo` for classic OAuth Apps
    GITHUB_OAUTH_SCOPE=
+
+   # Optional — Dedicated 256-bit secret for AES-256-GCM Miro Token Vault encryption in Redis
+   # Generate with: node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+   TOKEN_ENCRYPTION_KEY=your_64_char_hex_secret
    ```
 
 3. **Expose Localhost via HTTPS Tunnel (Required for Miro Integration Testing):**
@@ -490,7 +494,7 @@ Download the latest **SyncingBridge** installer from **[GitHub Releases (Latest)
 * **Self-Hosted Local (`yarn local:tauri` — 0 Ably):** When running SyncingBoard locally, Miro connects over Tier 1 same-origin `/api/bridge/*` and SyncingBridge automatically closes/skips its Ably socket (**0 Ably connections**). You can also disable the **Cloud Control Channel** toggle in **SyncingBridge → Settings** for strictly offline self-hosting.
 * **Hybrid Dual-Transport:** When `SyncingBridge (Local)` is enabled in Miro Settings, **Figma Desktop** routes through SyncingBridge, while **Penpot Web** automatically routes over **Ably Cloud Relay** so both coexist seamlessly.
 * **Configurable Broker Port:** Default `4401` (adjustable in **SyncingBridge → Settings** and Miro/Companion Settings; server-side `/api/bridge/*` allows ports `4401–4410`).
-* **Configurable Global Shortcuts:** Default `Ctrl+Shift+I` / `Cmd+Shift+I` (Import), `Ctrl+Shift+R` / `Cmd+Shift+R` (Replace), `Ctrl+Shift+S` / `Cmd+Shift+S` (Sync) — click any shortcut box in **SyncingBridge → Settings** to record a custom combo within a 4-second window (or press `Backspace` to disable).
+* **Configurable Global Shortcuts:** Default `Ctrl+Alt+Shift+I` / `Cmd+Option+Shift+I` (Import), `Ctrl+Alt+Shift+R` / `Cmd+Option+Shift+R` (Replace), `Ctrl+Alt+Shift+S` / `Cmd+Option+Shift+S` (Sync) — click any shortcut box in **SyncingBridge → Settings** to record a custom combo within a 4-second window (or press `Backspace` to disable).
 
 **Troubleshooting --- DNS Rebinding Protection:**
 

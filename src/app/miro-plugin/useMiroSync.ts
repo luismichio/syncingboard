@@ -8,7 +8,11 @@ import {
 } from '@/lib/sync/companionRelayClient';
 import { getActiveBridgeTransport, updateMiroImageViaTauri } from '@/lib/sync/tauriBridgeClient';
 import { evaluateBatchLimits } from '@/lib/sync/batchLimits';
-import { compileToMiroHtml } from '@/lib/sync/markdownCompiler';
+import {
+  compileToMiroHtml,
+  hashMiroRenderedContent,
+  MIRO_HTML_COMPILER_VERSION,
+} from '@/lib/sync/markdownCompiler';
 import type { GitHubDocPayload } from './useGitHubDocsImporter';
 import { getValidToken } from '@/lib/tokens';
 import { trackEvent } from '@/lib/analytics';
@@ -521,12 +525,20 @@ throw new Error(communityMessage);
           const meta = (await widget.getMetadata?.('syncingboard')) as Record<string, unknown> | undefined;
           const etag = typeof meta?.etag === 'string' ? meta.etag : null;
           const prevHash = typeof meta?.contentHash === 'string' ? meta.contentHash : '';
+          const storedRenderedHash = typeof meta?.renderedHash === 'string' ? meta.renderedHash : '';
+          const storedCompilerVersion = typeof meta?.compilerVersion === 'number' ? meta.compilerVersion : 0;
+          const currentRenderedHash = hashMiroRenderedContent(widget.content || '');
+          const needsLocalRevert =
+            !storedRenderedHash ||
+            storedRenderedHash !== currentRenderedHash ||
+            storedCompilerVersion !== MIRO_HTML_COMPILER_VERSION;
 
-          let payload = docCache.get(target.fileKey);
+          const cacheKey = needsLocalRevert ? `${target.fileKey}|force` : target.fileKey;
+          let payload = docCache.get(cacheKey);
           if (!payload) {
             const headers: Record<string, string> = {};
             if (githubPat.trim()) headers.Authorization = `Bearer ${githubPat.trim()}`;
-            if (etag) headers['If-None-Match'] = etag;
+            if (etag && !needsLocalRevert) headers['If-None-Match'] = etag;
             const res = await fetch(`/api/github/markdown?url=${encodeURIComponent(target.fileKey)}`, {
               method: 'GET',
               headers,
@@ -540,7 +552,7 @@ throw new Error(communityMessage);
               const errJson = (await res.json().catch(() => ({}))) as { error?: string };
               throw new Error(errJson.error || `GitHub fetch failed (HTTP ${res.status})`);
             }
-            docCache.set(target.fileKey, payload);
+            docCache.set(cacheKey, payload);
           }
 
           if (payload === 'not_modified') {
@@ -577,8 +589,13 @@ throw new Error(communityMessage);
             continue;
           }
 
-          if (hash !== prevHash) {
-            widget.content = compileToMiroHtml(md);
+          if (hash !== prevHash || needsLocalRevert) {
+            const compiledHtml = compileToMiroHtml(md);
+            widget.content = compiledHtml;
+            if (widget.sync) {
+              await widget.sync();
+            }
+            const persistedRenderedHash = hashMiroRenderedContent(widget.content || compiledHtml);
             if (widget.setMetadata) {
               await widget.setMetadata('syncingboard', {
                 ...(meta || {}),
@@ -588,6 +605,8 @@ throw new Error(communityMessage);
                 sectionTitle: title,
                 contentHash: hash,
                 etag: payload.etag,
+                renderedHash: persistedRenderedHash,
+                compilerVersion: MIRO_HTML_COMPILER_VERSION,
               });
             }
             if (widget.sync) {

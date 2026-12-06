@@ -23,6 +23,7 @@ This document provides a comprehensive reference of all environment variables su
 | :--- | :--- | :--- | :--- | :--- |
 | `MIRO_CLIENT_ID` | String | **Yes** | None | Client ID generated in your Miro Developer App Portal. |
 | `MIRO_CLIENT_SECRET` | String | **Yes** | None | Client Secret generated in your Miro Developer App Portal. Keep server-side only. |
+| `TOKEN_ENCRYPTION_KEY` | String | Optional | Derived from `MIRO_CLIENT_SECRET` | Recommended 256-bit (64-char hex) master secret for AES-256-GCM encryption of the Redis Miro Token Vault (`/api/oauth/miro/vault`). Generate with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`. Keep server-side only. |
 
 ---
 
@@ -102,6 +103,7 @@ NEXT_PUBLIC_APP_URL=http://localhost:3000
 # ==========================================
 MIRO_CLIENT_ID=your_miro_client_id
 MIRO_CLIENT_SECRET=your_miro_client_secret
+TOKEN_ENCRYPTION_KEY=your_64_char_hex_secret
 
 # ==========================================
 # Source Adapter: Figma OAuth Credentials

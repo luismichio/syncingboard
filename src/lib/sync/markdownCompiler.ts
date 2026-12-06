@@ -4,6 +4,23 @@
  * - compileToCharacterRanges: stripped plain text + StyledTextRange[] for Penpot & FigJam.
  */
 
+export const MIRO_HTML_COMPILER_VERSION = 2;
+
+/**
+ * Deterministic FNV-1a fingerprint of a Miro text widget's HTML content.
+ * Used to detect local edits on Miro so Sync can revert drifted widgets back to
+ * canonical GitHub Markdown while preserving free HTTP 304 ETag checks when unedited.
+ */
+export function hashMiroRenderedContent(html: string): string {
+  const normalized = html.replace(/\s+/g, ' ').trim();
+  let h = 0x811c9dc5;
+  for (let i = 0; i < normalized.length; i++) {
+    h ^= normalized.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(16).padStart(8, '0');
+}
+
 export interface StyledTextRange {
   start: number;
   end: number;
