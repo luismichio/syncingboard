@@ -3,8 +3,8 @@ import { getValidToken } from '@/lib/tokens';
 import { parseFigmaUrl } from '@/lib/sync/figmaUrlParser';
 import { decodeHtmlEntities } from '@/lib/decodeHtmlEntities';
 import { MiroAdapter } from './MiroAdapter';
-import { broadcastSyncActivity, exportFigmaNodeLocally } from '@/lib/sync/companionRelayClient';
-import { updateMiroImageViaTauri } from '@/lib/sync/tauriBridgeClient';
+import { broadcastSyncActivity, exportFigmaNodeLocally, sendAblyBridgeCommand } from '@/lib/sync/companionRelayClient';
+import { getActiveBridgeTransport, updateMiroImageViaTauri } from '@/lib/sync/tauriBridgeClient';
 
 export interface FigmaNodeInfo {
   fileKey: string;
@@ -27,6 +27,7 @@ export function useFigmaImporter(
   const [figmaNodeInfo, setFigmaNodeInfo] = useState<FigmaNodeInfo | null>(null);
   const [isDetectingLocal, setIsDetectingLocal] = useState<boolean>(false);
   const lastManualUrlAtRef = useRef<number>(0);
+  const isImportingRef = useRef<boolean>(false);
 
   const parseFigmaLink = async (url: string) => {
     setFigmaInput(url);
@@ -114,10 +115,15 @@ export function useFigmaImporter(
   };
 
   const importFigmaScreen = async (format: 'png' | 'svg' = 'png', scale?: number) => {
-    if (!figmaNodeInfo || !figmaToken) return;
+    if (!figmaNodeInfo) return;
     if (typeof window === 'undefined') return;
     const miro = window.miro;
     if (!miro) return;
+
+    const isTauriMode = localStorage.getItem('syncingboard_use_tauri') === 'true';
+    if (!figmaToken && !isTauriMode) return;
+    if (isImportingRef.current) return;
+    isImportingRef.current = true;
 
     setIsSyncingParent(true);
     try {
@@ -127,18 +133,93 @@ export function useFigmaImporter(
 
       const fallbackName = figmaNodeInfo.name || figmaNodeInfo.nodeId;
       const safeName = decodeHtmlEntities(fallbackName);
-      const pairingId = typeof window !== 'undefined' ? localStorage.getItem('syncingboard_pairing_id') || '' : '';
-      const resolvedScale = scale ?? (typeof window !== 'undefined' ? Number(localStorage.getItem('default_png_scale') || '1') : 1);
+      const pairingId = localStorage.getItem('syncingboard_pairing_id') || '';
+      const resolvedScale = scale ?? Number(localStorage.getItem('default_png_scale') || '1');
+      const titleTag = `${safeName} [FigmaSync|${figmaNodeInfo.fileKey}|${figmaNodeInfo.nodeId}]`;
       void broadcastSyncActivity(pairingId, `Importing "${safeName}" into Miro board...`);
 
       setSyncStatusParent('Rendering Figma frame...', 'progress');
 
-      const isTauriMode =
-        typeof window !== 'undefined' && localStorage.getItem('syncingboard_use_tauri') === 'true';
+      // Fast path 1 (hosted Miro Desktop / macOS / Chrome): ably-bridge atomic local export + Rust POST to Miro
+      // (0 Figma REST calls, 0 Vercel calls, 0 Ably image bytes, 0 Community daily quota)
+      const isAblyBridge = isTauriMode && getActiveBridgeTransport() === 'ably-bridge';
+      if (isAblyBridge && pairingId) {
+        const freshMiroToken = (await getValidToken('miro')) || miroToken;
+        if (freshMiroToken) {
+          setSyncStatusParent(`Importing "${safeName}" via SyncingBridge...`, 'progress');
+          const boardInfo = await miro.board.getInfo();
+          let bridgeRes: {
+            ok?: boolean;
+            fallbackToCloud?: boolean;
+            error?: string;
+            data?: { itemId?: string; name?: string };
+          };
+          try {
+            bridgeRes = await sendAblyBridgeCommand<{
+              ok?: boolean;
+              fallbackToCloud?: boolean;
+              error?: string;
+              data?: { itemId?: string; name?: string };
+            }>(
+              pairingId,
+              {
+                type: 'create-image',
+                fileKey: figmaNodeInfo.fileKey,
+                nodeId: figmaNodeInfo.nodeId,
+                nodeName: safeName,
+                title: titleTag,
+                boardId: boardInfo.id,
+                miroToken: freshMiroToken,
+                format,
+                scale: resolvedScale,
+                x,
+                y,
+              },
+              30_000
+            );
+          } catch (bridgeErr: unknown) {
+            const msg = bridgeErr instanceof Error ? bridgeErr.message : String(bridgeErr);
+            throw new Error(
+              `SyncingBridge did not respond (${msg}). Check SyncingBridge connection or toggle Bridge off to use Cloud.`
+            );
+          }
 
-      // Fast path: export locally via Figma Companion's node.exportAsync() over Tauri WS (0 Figma REST API calls)
+          if (bridgeRes.ok && bridgeRes.data?.itemId) {
+            const createdId = bridgeRes.data.itemId;
+            const liveName = decodeHtmlEntities(bridgeRes.data.name || safeName);
+            const liveTitleTag = `${liveName} [FigmaSync|${figmaNodeInfo.fileKey}|${figmaNodeInfo.nodeId}]`;
+            const widget = await miro.board.getById(createdId).catch(() => null);
+            if (widget) {
+              widget.title = liveTitleTag;
+              await widget.setMetadata('figmaSync', {
+                fileKey: figmaNodeInfo.fileKey,
+                nodeId: figmaNodeInfo.nodeId,
+                nodeName: liveName,
+                format,
+                scale: resolvedScale,
+                platform: 'figma',
+              });
+              await widget.sync().catch(() => {});
+            }
+            setSyncStatusParent('✓ Image placed via SyncingBridge (0 Cloud quota)!', 'success');
+            void broadcastSyncActivity(pairingId, `Imported "${liveName}" into Miro board via SyncingBridge.`);
+            setIsSyncingParent(false);
+            return;
+          }
+
+          if (!bridgeRes.fallbackToCloud) {
+            throw new Error(
+              bridgeRes.error || 'SyncingBridge import failed. Check SyncingBridge log or toggle Bridge off to use Cloud.'
+            );
+          }
+          // Explicit fallbackToCloud (e.g. frame is in a closed Figma file): inform user before using Cloud
+          setSyncStatusParent('Frame not in open Figma file — importing via Cloud...', 'progress');
+        }
+      }
+
+      // Fast path 2 (local self-hosted): direct loopback export via Figma Companion over Tauri WS
       let dataUrl: string | null = null;
-      if (isTauriMode && pairingId) {
+      if (isTauriMode && !isAblyBridge && pairingId) {
         const localExport = await exportFigmaNodeLocally(pairingId, {
           fileKey: figmaNodeInfo.fileKey,
           nodeId: figmaNodeInfo.nodeId,
@@ -151,6 +232,9 @@ export function useFigmaImporter(
       }
 
       if (!dataUrl) {
+        if (!figmaToken) {
+          throw new Error('Figma token missing. Connect Figma to import frames from closed files.');
+        }
         // Fallback: render-batch cloud endpoint (for closed files or non-Tauri sessions)
         const freshFigmaToken = (await getValidToken('figma')) || figmaToken;
         const batchRes = await fetch('/api/figma/render-batch', {
@@ -176,8 +260,6 @@ export function useFigmaImporter(
       if (!dataUrl) {
         throw new Error('Figma batch render returned no image for the specified node.');
       }
-
-      const titleTag = `${safeName} [FigmaSync|${figmaNodeInfo.fileKey}|${figmaNodeInfo.nodeId}]`;
 
       const node = await new MiroAdapter(miro.board).createOrUpdate({
         selection: {
@@ -262,6 +344,8 @@ export function useFigmaImporter(
       const errMsg = err instanceof Error ? err.message : String(err);
       setSyncStatusParent(`Import failed: ${errMsg}`);
       setIsSyncingParent(false);
+    } finally {
+      isImportingRef.current = false;
     }
   };
 

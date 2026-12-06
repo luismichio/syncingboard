@@ -13,6 +13,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [0.18.3] - 2026-12-06
 
+### Fixed
+- **macOS SyncingBridge Background Disconnects & Auto-Selection Recovery (`tauri-bridge/src-tauri/Info.plist`, `tauri-bridge/src/ablyBridge.ts`, `src/lib/sync/companionRelayClient.ts`, `src/app/miro-plugin/page.tsx`)** — disabled macOS App Nap (`NSAppSleepDisabled = true`) so WKWebView does not throttle Ably heartbeats while SyncingBridge is unfocused/in the tray, added full disconnect/reconnect logging with exponential backoff and wake recovery, switched selection forwarding to leading-edge throttle, added `authCallback` token auto-refresh and automatic live `selection`/`hotkey` re-subscription on Miro reconnect, and required 2 consecutive failed health probes before disabling Bridge.
+- **Zero Cloud Quota Usage for Figma Imports & Syncs in `ably-bridge` Mode (`tauri-bridge/src-tauri/src/lib.rs`, `tauri-bridge/src/ablyBridge.ts`, `src/app/miro-plugin/useFigmaImporter.ts`, `src/app/miro-plugin/useMiroSync.ts`)** — added direct Rust `bridge_create_miro_image` (`POST /v2/boards/{boardId}/images`) for `ably-bridge` Figma imports (0 Vercel calls, 0 Community daily quota) and prevented silent Cloud fallback on Bridge timeouts/disconnects so only explicitly closed Figma files (`fallbackToCloud: true`) use Cloud.
+- **Duplicate Widget Prevention on Global Shortcut Import (`tauri-bridge/src-tauri/src/lib.rs`, `src/app/miro-plugin/page.tsx`, `src/app/miro-plugin/useFigmaImporter.ts`)** — added an 800ms per-action hotkey cooldown in Rust, 1000ms hotkey deduplication in Miro, and a synchronous `isImportingRef` mutex in `importFigmaScreen` so rapid key-repeat or reconnect events never create 2 widgets.
+- **SyncingBridge Color Tray Icon (`tauri-bridge/src-tauri/icons/tray-icon.png`, `tauri-bridge/src-tauri/src/lib.rs`)** — replaced the generic tray icon with a 64×64 RGBA render of `public/syncingboard_logo_color.svg` (with `icon_as_template(false)` so macOS preserves the full color logo).
+
 ### Security
 - **Dependency Security Patches (43 Dependabot Alerts Resolved)** — bumped `tar` (`7.5.22` → `8.1.3`) across root and `tauri-bridge` workspaces, `cross-spawn` (`7.0.6` → `7.1.2`), `ws` (`8.21.0` → `8.23.1`), and the Rust `cookie` crate (`0.18.1` → `0.18.3`) in `tauri-bridge/src-tauri/Cargo.lock`.
 

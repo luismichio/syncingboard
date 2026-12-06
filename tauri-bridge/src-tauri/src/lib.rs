@@ -58,6 +58,8 @@ struct AppState {
     port_tx: Arc<watch::Sender<u16>>,
     // Configurable global hotkeys
     hotkeys: Arc<Mutex<HotkeyConfig>>,
+    // Per-action cooldown to prevent macOS key-repeat / double-fire from creating duplicate widgets
+    last_hotkey_at: Arc<Mutex<HashMap<String, std::time::Instant>>>,
     // Live service connections (figma = local Figma companion connected; miro = linked)
     service_connections: Arc<Mutex<HashMap<String, bool>>>,
     app_handle: Arc<Mutex<Option<tauri::AppHandle>>>,
@@ -125,6 +127,16 @@ impl AppState {
     async fn broadcast_hotkey(&self, action: &str, shortcut_label: &str) {
         if !*self.broker_enabled.lock().await {
             return;
+        }
+        {
+            let mut last_map = self.last_hotkey_at.lock().await;
+            let now = std::time::Instant::now();
+            if let Some(prev) = last_map.get(action) {
+                if now.duration_since(*prev).as_millis() < 800 {
+                    return;
+                }
+            }
+            last_map.insert(action.to_string(), now);
         }
         let payload = serde_json::json!({
             "action": "broadcast",
@@ -277,6 +289,7 @@ pub fn run() {
         broker_port: Arc::new(Mutex::new(4401)),
         port_tx: Arc::new(port_tx),
         hotkeys: Arc::new(Mutex::new(HotkeyConfig::default())),
+        last_hotkey_at: Arc::new(Mutex::new(HashMap::new())),
         service_connections: Arc::new(Mutex::new(HashMap::new())),
         app_handle: Arc::new(Mutex::new(None)),
     };
@@ -298,6 +311,7 @@ pub fn run() {
             set_hotkeys,
             bridge_request_local,
             bridge_patch_miro_image,
+            bridge_create_miro_image,
             bridge_log_cloud,
             bridge_set_cloud_miro
         ])
@@ -324,8 +338,10 @@ pub fn run() {
             let show_i = MenuItem::with_id(app, "show", "Show Window", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show_i, &quit_i])?;
 
+            let tray_icon = tauri::include_image!("icons/tray-icon.png");
             let _tray = TrayIconBuilder::new()
-                .icon(app.default_window_icon().unwrap().clone())
+                .icon(tray_icon)
+                .icon_as_template(false)
                 .menu(&menu)
                 .on_menu_event(|app, event| {
                     match event.id.as_ref() {
@@ -1232,6 +1248,118 @@ async fn bridge_request_local(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MiroCreateImageRequest {
+    board_id: String,
+    #[serde(default)]
+    title: String,
+    data_url: String,
+    #[serde(default = "default_format")]
+    format: String,
+    #[serde(default)]
+    x: Option<f64>,
+    #[serde(default)]
+    y: Option<f64>,
+}
+
+/// Shared direct Miro REST API v2 multipart POST image creation (50 MB limit, 0 Vercel calls).
+async fn perform_miro_image_create(
+    state: &AppState,
+    miro_token: &str,
+    body: &MiroCreateImageRequest,
+) -> Result<serde_json::Value, (StatusCode, String)> {
+    if !*state.broker_enabled.lock().await {
+        return Err((StatusCode::SERVICE_UNAVAILABLE, "Local broker is paused".to_string()));
+    }
+
+    let token = miro_token.trim();
+    if token.is_empty() {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            "Missing Miro Authorization Bearer token".to_string(),
+        ));
+    }
+
+    if !is_valid_miro_board_id(&body.board_id) {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            "Invalid boardId format".to_string(),
+        ));
+    }
+
+    let (image_bytes, filename, mime_type) = decode_image_data_url(&body.data_url, &body.format)
+        .map_err(|msg| (StatusCode::BAD_REQUEST, msg))?;
+
+    let byte_len = image_bytes.len();
+    let mut parsed_url = reqwest::Url::parse("https://api.miro.com/v2/boards/")
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Failed to construct Miro API URL".to_string()))?;
+    if let Ok(mut segments) = parsed_url.path_segments_mut() {
+        segments.pop_if_empty();
+        segments.push(&body.board_id);
+        segments.push("images");
+    }
+    let images_url = parsed_url.to_string();
+    let auth_value = format!("Bearer {}", token);
+    let client = reqwest::Client::new();
+
+    let part = reqwest::multipart::Part::bytes(image_bytes)
+        .file_name(filename.to_string())
+        .mime_str(mime_type)
+        .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("Failed to build multipart payload: {}", e)))?;
+
+    let mut form = reqwest::multipart::Form::new().part("resource", part);
+    let mut meta = serde_json::Map::new();
+    if !body.title.trim().is_empty() {
+        meta.insert("title".to_string(), serde_json::Value::String(body.title.clone()));
+    }
+    if let (Some(x), Some(y)) = (body.x, body.y) {
+        if x.is_finite() && y.is_finite() {
+            meta.insert(
+                "position".to_string(),
+                serde_json::json!({ "x": x, "y": y, "origin": "center" }),
+            );
+        }
+    }
+    if !meta.is_empty() {
+        form = form.text("data", serde_json::Value::Object(meta).to_string());
+    }
+
+    let upload_res = client
+        .post(&images_url)
+        .header("Authorization", &auth_value)
+        .header("Accept", "application/json")
+        .multipart(form)
+        .send()
+        .await
+        .map_err(|e| (StatusCode::BAD_GATEWAY, format!("Miro upload network error: {}", e)))?;
+
+    let status = upload_res.status();
+    let res_text = upload_res.text().await.unwrap_or_default();
+    if !status.is_success() {
+        state
+            .log(
+                "Miro",
+                format!("Direct image CREATE failed ({}): {}", status.as_u16(), &res_text[..res_text.len().min(200)]),
+            )
+            .await;
+        let code = StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
+        return Err((code, format!("Miro API returned {}: {}", status.as_u16(), res_text)));
+    }
+
+    let created: serde_json::Value = serde_json::from_str(&res_text)
+        .unwrap_or_else(|_| serde_json::json!({ "raw": res_text }));
+    let created_id = created.get("id").and_then(|v| v.as_str()).unwrap_or("unknown");
+    state
+        .log(
+            "Miro",
+            format!("Direct image CREATE ok (id={}, {} KB, 0 Vercel)", created_id, byte_len / 1024),
+        )
+        .await;
+
+    Ok(created)
+}
+
 /// Tauri IPC command: directly PATCH a Miro image from Rust (50 MB limit, 0 Vercel / 0 Ably binary bytes).
 #[tauri::command]
 async fn bridge_patch_miro_image(
@@ -1240,6 +1368,18 @@ async fn bridge_patch_miro_image(
     request: MiroUpdateImageRequest,
 ) -> Result<serde_json::Value, String> {
     perform_miro_image_patch(&state, &miro_token, &request)
+        .await
+        .map_err(|(_, msg)| msg)
+}
+
+/// Tauri IPC command: directly POST (create) a Miro image from Rust (50 MB limit, 0 Vercel / 0 Ably binary bytes).
+#[tauri::command]
+async fn bridge_create_miro_image(
+    state: tauri::State<'_, AppState>,
+    miro_token: String,
+    request: MiroCreateImageRequest,
+) -> Result<serde_json::Value, String> {
+    perform_miro_image_create(&state, &miro_token, &request)
         .await
         .map_err(|(_, msg)| msg)
 }
@@ -1415,6 +1555,7 @@ mod tests {
             broker_port: Arc::new(Mutex::new(4401)),
             port_tx: Arc::new(port_tx),
             hotkeys: Arc::new(Mutex::new(HotkeyConfig::default())),
+        last_hotkey_at: Arc::new(Mutex::new(HashMap::new())),
             service_connections: Arc::new(Mutex::new(HashMap::new())),
             app_handle: Arc::new(Mutex::new(None)),
         };
