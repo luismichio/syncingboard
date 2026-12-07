@@ -106,25 +106,41 @@ function setupSettings() {
 
   const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
   const primaryModLabel = isMac ? 'Cmd' : 'Ctrl';
+  const altModLabel = isMac ? 'Opt' : 'Alt';
 
   const toDisplayHotkey = (raw: string): string =>
-    raw.replace(/CommandOrControl/g, primaryModLabel);
+    raw
+      .replace(/CommandOrControl/g, primaryModLabel)
+      .replace(/\bAlt\b/g, altModLabel);
 
   const toTauriHotkey = (display: string): string =>
-    display.trim().replace(/^(?:Cmd\/Ctrl|Cmd|Ctrl)\b/i, 'CommandOrControl');
+    display
+      .trim()
+      .replace(/^(?:Cmd\/Ctrl|Cmd|Ctrl)\b/i, 'CommandOrControl')
+      .replace(/\b(?:Opt|Option)\b/gi, 'Alt');
 
   const formatKeyCombo = (e: KeyboardEvent): string | null => {
     const mods: string[] = [];
     if (e.ctrlKey || e.metaKey) mods.push(primaryModLabel);
-    if (e.altKey) mods.push('Alt');
+    if (e.altKey) mods.push(altModLabel);
     if (e.shiftKey) mods.push('Shift');
 
     const key = e.key;
     if (['Control', 'Shift', 'Alt', 'Meta'].includes(key)) return null;
     if (mods.length === 0) return null;
 
-    let normalizedKey = key.length === 1 ? key.toUpperCase() : key;
-    if (normalizedKey === ' ') normalizedKey = 'Space';
+    // On macOS, holding Option transforms e.key into dead-key/Unicode symbols (e.g. Opt+Shift+I -> "ˆ").
+    // Read physical e.code for letters & digits so Option shortcuts record cleanly.
+    let normalizedKey: string;
+    if (/^Key[A-Z]$/.test(e.code)) {
+      normalizedKey = e.code.slice(3);
+    } else if (/^Digit[0-9]$/.test(e.code)) {
+      normalizedKey = e.code.slice(5);
+    } else if (e.code === 'Space' || key === ' ') {
+      normalizedKey = 'Space';
+    } else {
+      normalizedKey = key.length === 1 ? key.toUpperCase() : key;
+    }
     return [...mods, normalizedKey].join('+');
   };
 

@@ -185,22 +185,50 @@ export async function getToken(platform: TokenPlatform): Promise<TokenData | nul
   return null;
 }
 
-async function getMiroSdkIdToken(): Promise<string | null> {
-  if (typeof window === 'undefined') return null;
-  if (window.location?.pathname?.startsWith('/figjam-mirror')) return null;
-  const getIdToken = window.miro?.board?.getIdToken;
-  if (typeof getIdToken !== 'function') return null;
+const MIRO_VAULT_DIAG_KEY = `miro_vault_diag${FP}`;
+
+export function recordMiroVaultDiagnostic(status: string): void {
+  if (typeof window === 'undefined') return;
   try {
-    const jwt = await withTimeout(getIdToken.call(window.miro!.board), 3000, 'miro.board.getIdToken');
-    return typeof jwt === 'string' && jwt.trim() ? jwt.trim() : null;
+    const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    localStorage.setItem(MIRO_VAULT_DIAG_KEY, `${status} (${stamp})`);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function getLastMiroVaultDiagnostic(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return localStorage.getItem(MIRO_VAULT_DIAG_KEY);
   } catch {
     return null;
   }
 }
 
+async function getMiroSdkIdToken(): Promise<{ token: string | null; reason?: string }> {
+  if (typeof window === 'undefined') return { token: null, reason: 'no_window' };
+  if (window.location?.pathname?.startsWith('/figjam-mirror')) return { token: null, reason: 'figjam_route' };
+  const getIdToken = window.miro?.board?.getIdToken;
+  if (typeof getIdToken !== 'function') return { token: null, reason: 'no_sdk_getIdToken' };
+  try {
+    const jwt = await withTimeout(getIdToken.call(window.miro!.board), 3000, 'miro.board.getIdToken');
+    return typeof jwt === 'string' && jwt.trim()
+      ? { token: jwt.trim() }
+      : { token: null, reason: 'empty_idToken' };
+  } catch (err: unknown) {
+    return { token: null, reason: `idToken_err(${err instanceof Error ? err.message : 'failed'})` };
+  }
+}
+
 async function fetchMiroTokenFromVault(): Promise<string | null> {
-  const idToken = await getMiroSdkIdToken();
-  if (!idToken) return null;
+  const { token: idToken, reason: idReason } = await getMiroSdkIdToken();
+  if (!idToken) {
+    if (idReason && idReason !== 'figjam_route') {
+      recordMiroVaultDiagnostic(`sdk:${idReason}`);
+    }
+    return null;
+  }
 
   let timeoutId: ReturnType<typeof setTimeout> | null = null;
   try {
@@ -215,12 +243,20 @@ async function fetchMiroTokenFromVault(): Promise<string | null> {
       cache: 'no-store',
       signal: controller.signal,
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      const errBody = (await response.json().catch(() => ({}))) as { reason?: string; error?: string };
+      recordMiroVaultDiagnostic(`HTTP ${response.status}: ${errBody.reason || errBody.error || 'failed'}`);
+      return null;
+    }
 
     const rawData: unknown = await response.json();
-    if (!rawData || typeof rawData !== 'object') return null;
+    if (!rawData || typeof rawData !== 'object') {
+      recordMiroVaultDiagnostic('invalid_json');
+      return null;
+    }
     const data = rawData as Record<string, unknown>;
     if (typeof data.accessToken !== 'string' || typeof data.expiresAt !== 'number') {
+      recordMiroVaultDiagnostic('missing_accessToken');
       return null;
     }
 
@@ -234,8 +270,10 @@ async function fetchMiroTokenFromVault(): Promise<string | null> {
 
     await saveToken('miro', updatedTokenData);
     broadcastRefreshedToken('miro', updatedTokenData.accessToken);
+    recordMiroVaultDiagnostic('vault:ok');
     return updatedTokenData.accessToken;
-  } catch {
+  } catch (err: unknown) {
+    recordMiroVaultDiagnostic(`net_err:${err instanceof Error ? err.message : 'failed'}`);
     return null;
   } finally {
     if (timeoutId) clearTimeout(timeoutId);
@@ -256,7 +294,7 @@ export async function clearToken(platform: TokenPlatform): Promise<void> {
   }
 
   if (platform === 'miro') {
-    const idToken = await getMiroSdkIdToken();
+    const { token: idToken } = await getMiroSdkIdToken();
     if (idToken) {
       await fetch('/api/oauth/miro/vault', {
         method: 'DELETE',
@@ -264,6 +302,7 @@ export async function clearToken(platform: TokenPlatform): Promise<void> {
         cache: 'no-store',
       }).catch(() => {});
     }
+    recordMiroVaultDiagnostic('disconnected');
   }
 
   // Also clear from Miro board storage.

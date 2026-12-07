@@ -207,14 +207,29 @@ ${HTML_HEAD}
     const expiresAt = Date.now() + (expires_in || 3600) * 1000;
     const accessTokenStr = typeof access_token === 'string' ? access_token : '';
     const refreshTokenStr = typeof refresh_token === 'string' ? refresh_token : '';
-    const teamIdStr = typeof team_id === 'string' ? team_id : '';
-    const userIdStr = typeof user_id === 'string' ? user_id : '';
+    const teamIdStr =
+      typeof team_id === 'string'
+        ? team_id.trim()
+        : typeof team_id === 'number'
+          ? String(Math.trunc(team_id))
+          : '';
+    const userIdStr =
+      typeof user_id === 'string'
+        ? user_id.trim()
+        : typeof user_id === 'number'
+          ? String(Math.trunc(user_id))
+          : '';
 
     // Persist the rotating 60-day refresh token in the encrypted server-side Redis vault
     // keyed by (teamId, userId) so all devices, browsers, and boards share one token
     // without invalidating each other on rotation.
     let vaultBacked = false;
-    if (isMiroVaultConfigured() && accessTokenStr && teamIdStr && userIdStr) {
+    let vaultSaveStatus = 'skipped';
+    if (!isMiroVaultConfigured()) {
+      vaultSaveStatus = 'vault_unconfigured';
+    } else if (!accessTokenStr || !teamIdStr || !userIdStr) {
+      vaultSaveStatus = `missing_ids(team=${Boolean(teamIdStr)},user=${Boolean(userIdStr)})`;
+    } else {
       try {
         vaultBacked = await saveMiroVaultToken(teamIdStr, userIdStr, {
           accessToken: accessTokenStr,
@@ -222,8 +237,10 @@ ${HTML_HEAD}
           expiresAt,
           teamId: teamIdStr,
         });
-      } catch {
+        vaultSaveStatus = vaultBacked ? 'saved' : 'save_rejected';
+      } catch (vaultErr: unknown) {
         vaultBacked = false;
+        vaultSaveStatus = `redis_err(${vaultErr instanceof Error ? vaultErr.message : 'unknown'})`;
       }
     }
 
@@ -235,6 +252,7 @@ ${HTML_HEAD}
       expiresAt,
       teamId: teamIdStr,
       vaultBacked,
+      vaultSaveStatus,
     };
 
     // Return the HTML payload that passes tokens to the browser client securely and statelessly

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { getLastMiroVaultDiagnostic } from '@/lib/tokens';
 import ThemeToggle from '@/components/ThemeToggle';
 import { DEFAULT_BRIDGE_PORT, parseBridgePort } from '@/lib/sync/bridgeValidation';
 
@@ -105,6 +106,14 @@ export function SettingsTab({
             <div>
               <div className="text-xs font-semibold text-text-page">Miro REST Status</div>
               <div className="text-[10px] text-text-muted">OAuth connection for board image updates</div>
+              {(() => {
+                const diag = getLastMiroVaultDiagnostic();
+                return diag ? (
+                  <div className="text-[9px] font-mono text-text-muted/80 mt-0.5 break-all">
+                    Vault: {diag}
+                  </div>
+                ) : null;
+              })()}
             </div>
             {tokensLoading ? (
               <span className="h-2 w-2 rounded-full bg-yellow-500 animate-pulse"></span>

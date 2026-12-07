@@ -11,10 +11,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Added
+- **Native Rust SyncingBridge Performance Pipeline (`tauri-bridge/src-tauri/src/lib.rs`, `tauri-bridge/src-tauri/src/ably_client.rs`, `tauri-bridge/src/ablyBridge.ts`, `src/app/miro-plugin/useMiroSync.ts`, `src/app/miro-plugin/useFigmaImporter.ts`)** — added three native Rust optimizations for SyncingBridge:
+  1. **Byte-Hash Unchanged-Frame Skip:** FNV-1a 64-bit + length content fingerprinting in Rust (`uploaded_image_hashes`) skips redundant Miro REST `PATCH` uploads when exported frame bytes are identical (0 Miro API credits, 0 network bytes).
+  2. **Single-Command Rust Batch Pipeline (`batch-sync-images` & `batch-create-images`):** batches multi-frame imports and syncs over a single Ably command with native Rust export + Miro REST execution and smart pacing, eliminating `N` sequential Ably round-trips.
+  3. **Rust-Persisted Cloud Settings (`cloud-settings.json`):** stores Cloud Bridge `enabled` and `apiBase` in `app_config_dir()/cloud-settings.json` so macOS tray-only launches connect immediately without waking WKWebView `localStorage`.
+
 ### Changed
+- **Native Rust Ably Control Channel (`tauri-bridge/src-tauri/src/ably_client.rs`, `tauri-bridge/src-tauri/src/lib.rs`, `tauri-bridge/src/ablyBridge.ts`)** — moved SyncingBridge's outbound Ably Realtime WebSocket (`ably-bridge`) out of macOS WKWebView JavaScript into native Rust (`tokio-tungstenite` with `rustls-tls-webpki-roots`), permanently eliminating macOS background tab throttling and tray-hide connection drops while keeping idle-zero Ably behavior.
 - **Penpot `2.21.0` Plugin API Lifecycle Adoption (`public/penpot-companion-plugin.js`)** — awaited `penpot.waitForLayoutUpdate()` (timeout-guarded) after cross-page navigation before `shape.export()`, skipped redundant `openPage` navigation on same-page exports, and awaited `penpot.waitForSave()` after Penpot GitHub Docs text writes so changes flush durably to Penpot's backend.
 
 ### Fixed
+- **Miro Token Vault Hardening & In-App Diagnostics (`src/lib/miroTokenVault.ts`, `src/app/api/oauth/miro/callback/route.ts`, `src/app/api/oauth/miro/vault/route.ts`, `src/lib/tokens.ts`, `src/app/miro-plugin/components/SettingsTab.tsx`)** — added `string | number` ID coercion for Miro `user_id`/`team_id` and JWT claims, structured non-sensitive failure reasons on `/api/oauth/miro/vault`, and a 1-line `Vault:` diagnostic readout in **Settings → Miro REST Status** so Miro Desktop users can diagnose auth issues without browser DevTools.
+- **macOS `Opt` Shortcut Display & Option-Key Recording (`tauri-bridge/src/main.ts`)** — displayed `Opt` instead of `Alt` on macOS in SyncingBridge Settings (converting `Opt`/`Option` ↔ `Alt` for Tauri) and read physical `e.code` for letters/digits so recording `Cmd+Opt+Shift+...` combos on macOS no longer captures Option Unicode dead-key symbols.
 - **Penpot Multi-User & Reinstall-Safe GitHub Docs Bindings (`public/penpot-companion-plugin.js`)** — switched GitHub Docs shape metadata from per-install `setPluginData('syncboard-git', ...)` to shared-namespace `setSharedPluginData('syncingboard', 'git', ...)` (with read fallback to legacy `'syncboard-git'`) so teammates, reinstalled plugins, and dev/prod/self-hosted instances can all see and sync the same bound Penpot text shapes.
 - **Penpot GitHub Docs Sync Local-Edit Revert (`src/companion-core/penpotDocs.ts`, `public/penpot-companion-ui.html`)** — omitted `If-None-Match` ETag short-circuit on explicit **Sync Selected** and **Sync All Bound Docs** so locally edited Penpot `Text` shapes cleanly revert to canonical GitHub Markdown.
 

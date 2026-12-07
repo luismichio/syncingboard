@@ -299,48 +299,86 @@ return;
           // Hosted Ably Control Channel path: SyncingBridge exports from Figma locally AND
           // PATCHes Miro directly from Rust (50 MB limit, 0 Figma REST, 0 Vercel, 0 Ably image bytes).
           const fallbackNodeIdsByGroup = new Map<string, Set<string>>();
-          for (const item of figmaTargets) {
-            const fmt = (item.format || 'png') as 'png' | 'svg';
-            const scale = item.scale || 2;
-            const groupKey = `${item.fileKey}|${fmt}|${scale}`;
-            setSyncStatus(`Syncing "${item.nodeName}" via SyncingBridge...`);
+
+          if (figmaTargets.length > 1) {
+            setSyncStatus(`Syncing ${figmaTargets.length} frames via SyncingBridge...`);
             try {
+              const batchTimeoutMs = Math.min(25_000 + figmaTargets.length * 10_000, 180_000);
               const bridgeRes = await sendAblyBridgeCommand<{
                 ok?: boolean;
-                fallbackToCloud?: boolean;
                 error?: string;
-                data?: { name?: string; itemId?: string };
+                data?: {
+                  results?: Array<{
+                    ok?: boolean;
+                    itemId?: string;
+                    nodeId?: string;
+                    fileKey?: string;
+                    name?: string;
+                    skipped?: boolean;
+                    fallbackToCloud?: boolean;
+                    error?: string;
+                  }>;
+                };
               }>(
                 pairingId,
                 {
-                  type: 'sync-image',
-                  fileKey: item.fileKey,
-                  nodeId: item.nodeId,
-                  nodeName: item.nodeName,
+                  type: 'batch-sync-images',
                   boardId,
-                  itemId: item.id,
                   miroToken: freshMiroToken,
-                  format: fmt,
-                  scale,
-                  width: item.width,
                   preserveSize,
+                  items: figmaTargets.map((item) => ({
+                    fileKey: item.fileKey,
+                    nodeId: item.nodeId,
+                    nodeName: item.nodeName,
+                    itemId: item.id,
+                    format: (item.format || 'png') as 'png' | 'svg',
+                    scale: item.scale || 2,
+                    width: item.width,
+                  })),
                 },
-                30_000
+                batchTimeoutMs
               );
-              if (bridgeRes.ok) {
-                ablyBridgeSyncedIds.add(item.id);
-                if (bridgeRes.data?.name) {
-                  nameCache.set(`${item.fileKey}|${item.nodeId}`, bridgeRes.data.name);
-                }
-                continue;
-              }
-              if (!bridgeRes.fallbackToCloud) {
+
+              const results = bridgeRes.data?.results;
+              if (!bridgeRes.ok || !Array.isArray(results)) {
                 throw new Error(
                   bridgeRes.error ||
-                    'SyncingBridge sync failed. Check SyncingBridge log or toggle Bridge off to use Cloud.'
+                    'SyncingBridge batch sync failed. Check SyncingBridge log or toggle Bridge off to use Cloud.'
                 );
               }
-              setSyncStatus(`"${item.nodeName}" not in open Figma file — syncing via Cloud...`);
+
+              let firstHardError: string | null = null;
+              for (let i = 0; i < figmaTargets.length; i++) {
+                const item = figmaTargets[i];
+                const fmt = (item.format || 'png') as 'png' | 'svg';
+                const scale = item.scale || 2;
+                const groupKey = `${item.fileKey}|${fmt}|${scale}`;
+                const res = results[i];
+
+                if (res?.ok) {
+                  ablyBridgeSyncedIds.add(item.id);
+                  if (res.name) {
+                    nameCache.set(`${item.fileKey}|${item.nodeId}`, res.name);
+                  }
+                  continue;
+                }
+                if (res?.fallbackToCloud) {
+                  if (!fallbackNodeIdsByGroup.has(groupKey)) {
+                    fallbackNodeIdsByGroup.set(groupKey, new Set());
+                  }
+                  fallbackNodeIdsByGroup.get(groupKey)!.add(item.nodeId);
+                  continue;
+                }
+                if (!firstHardError) {
+                  firstHardError =
+                    res?.error ||
+                    `SyncingBridge sync failed on "${item.nodeName}". Check SyncingBridge log or toggle Bridge off to use Cloud.`;
+                }
+              }
+
+              if (firstHardError) {
+                throw new Error(firstHardError);
+              }
             } catch (bridgeErr: unknown) {
               // Do NOT silently fall back to Cloud on Bridge timeout/disconnect (prevents unexpected Community quota burn)
               const msg = bridgeErr instanceof Error ? bridgeErr.message : String(bridgeErr);
@@ -350,10 +388,63 @@ return;
                   : `SyncingBridge did not respond (${msg}). Check SyncingBridge connection or toggle Bridge off to use Cloud.`
               );
             }
-            if (!fallbackNodeIdsByGroup.has(groupKey)) {
-              fallbackNodeIdsByGroup.set(groupKey, new Set());
+          } else {
+            for (const item of figmaTargets) {
+              const fmt = (item.format || 'png') as 'png' | 'svg';
+              const scale = item.scale || 2;
+              const groupKey = `${item.fileKey}|${fmt}|${scale}`;
+              setSyncStatus(`Syncing "${item.nodeName}" via SyncingBridge...`);
+              try {
+                const bridgeRes = await sendAblyBridgeCommand<{
+                  ok?: boolean;
+                  fallbackToCloud?: boolean;
+                  error?: string;
+                  data?: { name?: string; itemId?: string };
+                }>(
+                  pairingId,
+                  {
+                    type: 'sync-image',
+                    fileKey: item.fileKey,
+                    nodeId: item.nodeId,
+                    nodeName: item.nodeName,
+                    boardId,
+                    itemId: item.id,
+                    miroToken: freshMiroToken,
+                    format: fmt,
+                    scale,
+                    width: item.width,
+                    preserveSize,
+                  },
+                  30_000
+                );
+                if (bridgeRes.ok) {
+                  ablyBridgeSyncedIds.add(item.id);
+                  if (bridgeRes.data?.name) {
+                    nameCache.set(`${item.fileKey}|${item.nodeId}`, bridgeRes.data.name);
+                  }
+                  continue;
+                }
+                if (!bridgeRes.fallbackToCloud) {
+                  throw new Error(
+                    bridgeRes.error ||
+                      'SyncingBridge sync failed. Check SyncingBridge log or toggle Bridge off to use Cloud.'
+                  );
+                }
+                setSyncStatus(`"${item.nodeName}" not in open Figma file — syncing via Cloud...`);
+              } catch (bridgeErr: unknown) {
+                // Do NOT silently fall back to Cloud on Bridge timeout/disconnect (prevents unexpected Community quota burn)
+                const msg = bridgeErr instanceof Error ? bridgeErr.message : String(bridgeErr);
+                throw new Error(
+                  msg.includes('SyncingBridge')
+                    ? msg
+                    : `SyncingBridge did not respond (${msg}). Check SyncingBridge connection or toggle Bridge off to use Cloud.`
+                );
+              }
+              if (!fallbackNodeIdsByGroup.has(groupKey)) {
+                fallbackNodeIdsByGroup.set(groupKey, new Set());
+              }
+              fallbackNodeIdsByGroup.get(groupKey)!.add(item.nodeId);
             }
-            fallbackNodeIdsByGroup.get(groupKey)!.add(item.nodeId);
           }
           for (const [gk, idSet] of fallbackNodeIdsByGroup) {
             cloudFallbackGroups.set(gk, [...idSet]);

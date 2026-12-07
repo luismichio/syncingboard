@@ -4,7 +4,7 @@ import {
   deleteMiroVaultToken,
   getOrRefreshMiroVaultToken,
   isMiroVaultConfigured,
-  verifyMiroIdToken,
+  verifyMiroIdTokenDetailed,
   type VerifiedMiroIdentity,
 } from '@/lib/miroTokenVault';
 
@@ -18,28 +18,28 @@ function authenticateMiroCaller(request: Request): AuthResult {
     return {
       ok: false,
       error: NextResponse.json(
-        { error: 'Miro credentials are not configured on the server.' },
+        { error: 'Miro credentials are not configured on the server.', reason: 'missing_miro_secret' },
         { status: 500 }
       ),
     };
   }
   const idToken = request.headers.get('x-miro-id-token')?.trim() || '';
-  const identity = verifyMiroIdToken(idToken, miroClientSecret);
-  if (!identity) {
+  const verified = verifyMiroIdTokenDetailed(idToken, miroClientSecret);
+  if (!verified.ok) {
     return {
       ok: false,
       error: NextResponse.json(
-        { error: 'Invalid or expired Miro SDK identity token.' },
+        { error: 'Invalid or expired Miro SDK identity token.', reason: verified.reason },
         { status: 401 }
       ),
     };
   }
-  return { ok: true, identity, miroClientSecret };
+  return { ok: true, identity: verified.identity, miroClientSecret };
 }
 
 async function getHandler(request: Request): Promise<NextResponse> {
   if (!isMiroVaultConfigured()) {
-    return NextResponse.json({ vaultEnabled: false }, { status: 503 });
+    return NextResponse.json({ vaultEnabled: false, reason: 'vault_unconfigured' }, { status: 503 });
   }
 
   const miroClientId = process.env.MIRO_CLIENT_ID;
@@ -47,7 +47,7 @@ async function getHandler(request: Request): Promise<NextResponse> {
   if (!auth.ok) return auth.error;
   if (!miroClientId) {
     return NextResponse.json(
-      { error: 'Miro client ID is not configured on the server.' },
+      { error: 'Miro client ID is not configured on the server.', reason: 'missing_miro_client_id' },
       { status: 500 }
     );
   }
@@ -60,7 +60,7 @@ async function getHandler(request: Request): Promise<NextResponse> {
       auth.miroClientSecret
     );
     if (!token) {
-      return NextResponse.json({ connected: false }, { status: 404 });
+      return NextResponse.json({ connected: false, reason: 'vault_miss_or_expired' }, { status: 404 });
     }
     return NextResponse.json(token, {
       status: 200,
