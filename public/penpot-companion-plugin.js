@@ -36,17 +36,20 @@ penpot.on('themechange', (theme) => {
 });
 
 const SHARED_PLUGIN_NAMESPACE = 'syncingboard';
-const GIT_PLUGIN_DATA_KEY = 'syncboard-git';
+const GIT_PLUGIN_DATA_KEY = 'git';
+const LEGACY_GIT_PLUGIN_DATA_KEY = 'syncboard-git';
 
 function readGitPluginData(shape) {
   if (!shape || typeof shape !== 'object') return null;
   try {
     if (typeof shape.getSharedPluginData === 'function') {
-      const shared = shape.getSharedPluginData(SHARED_PLUGIN_NAMESPACE, GIT_PLUGIN_DATA_KEY);
+      const shared =
+        shape.getSharedPluginData(SHARED_PLUGIN_NAMESPACE, GIT_PLUGIN_DATA_KEY) ||
+        shape.getSharedPluginData(SHARED_PLUGIN_NAMESPACE, LEGACY_GIT_PLUGIN_DATA_KEY);
       if (shared) return JSON.parse(shared);
     }
     if (typeof shape.getPluginData === 'function') {
-      const legacy = shape.getPluginData(GIT_PLUGIN_DATA_KEY);
+      const legacy = shape.getPluginData(LEGACY_GIT_PLUGIN_DATA_KEY);
       if (legacy) return JSON.parse(legacy);
     }
   } catch {
@@ -60,9 +63,8 @@ function writeGitPluginData(shape, meta) {
   const serialized = JSON.stringify(meta);
   if (typeof shape.setSharedPluginData === 'function') {
     shape.setSharedPluginData(SHARED_PLUGIN_NAMESPACE, GIT_PLUGIN_DATA_KEY, serialized);
-  }
-  if (typeof shape.setPluginData === 'function') {
-    shape.setPluginData(GIT_PLUGIN_DATA_KEY, serialized);
+  } else if (typeof shape.setPluginData === 'function') {
+    shape.setPluginData(LEGACY_GIT_PLUGIN_DATA_KEY, serialized);
   }
 }
 
