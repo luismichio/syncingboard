@@ -81,9 +81,15 @@ struct AblyOutboundMessage {
     data: serde_json::Value,
 }
 
-fn build_ably_publish_frame(channel: &str, name: &str, data: serde_json::Value) -> String {
+fn build_ably_publish_frame(
+    channel: &str,
+    name: &str,
+    data: serde_json::Value,
+    msg_serial: u64,
+) -> String {
     serde_json::json!({
         "action": 15,
+        "msgSerial": msg_serial,
         "channel": channel,
         "messages": [
             AblyOutboundMessage {
@@ -148,9 +154,9 @@ async fn fetch_ably_access_token(
 async fn handle_bridge_command(
     state: AppState,
     pairing_id: String,
-    channel_name: String,
+    _channel_name: String,
     cmd: BridgeCommandPayload,
-    ws_tx: mpsc::UnboundedSender<String>,
+    ws_tx: mpsc::UnboundedSender<(String, serde_json::Value)>,
 ) {
     let req_id = cmd.request_id.clone();
     let send_resp = |body: serde_json::Value| {
@@ -159,12 +165,7 @@ async fn handle_bridge_command(
             _ => serde_json::Map::new(),
         };
         obj.insert("requestId".to_string(), serde_json::Value::String(req_id.clone()));
-        let frame = build_ably_publish_frame(
-            &channel_name,
-            "bridge-resp",
-            serde_json::Value::Object(obj),
-        );
-        let _ = ws_tx.send(frame);
+        let _ = ws_tx.send(("bridge-resp".to_string(), serde_json::Value::Object(obj)));
     };
 
     match cmd.cmd_type.as_str() {
@@ -707,11 +708,12 @@ pub fn spawn_ably_control_supervisor(
             };
 
             let (mut ws_sink, mut ws_source) = ws_stream.split();
-            let (ws_tx, mut ws_rx) = mpsc::unbounded_channel::<String>();
+            let (ws_tx, mut ws_rx) = mpsc::unbounded_channel::<(String, serde_json::Value)>();
             let mut heartbeat = tokio::time::interval(Duration::from_secs(HEARTBEAT_INTERVAL_SECS));
             heartbeat.tick().await; // consume immediate first tick
 
             let mut attached = false;
+            let mut msg_serial: u64 = 0;
             let mut last_selection_at: Option<Instant> = None;
             let mut pending_selection: Option<serde_json::Value> = None;
             let mut selection_flush = tokio::time::interval(Duration::from_millis(200));
@@ -744,7 +746,8 @@ pub fn spawn_ably_control_supervisor(
                                     .unwrap_or(true);
                                 if ready {
                                     last_selection_at = Some(Instant::now());
-                                    let frame = build_ably_publish_frame(&channel_name, "selection", payload);
+                                    let frame = build_ably_publish_frame(&channel_name, "selection", payload, msg_serial);
+                                    msg_serial += 1;
                                     if ws_sink.send(Message::Text(frame)).await.is_err() {
                                         break "selection publish failed".to_string();
                                     }
@@ -755,8 +758,10 @@ pub fn spawn_ably_control_supervisor(
                         }
                     }
 
-                    Some(out_frame) = ws_rx.recv() => {
-                        if ws_sink.send(Message::Text(out_frame)).await.is_err() {
+                    Some((out_name, out_data)) = ws_rx.recv() => {
+                        let frame = build_ably_publish_frame(&channel_name, &out_name, out_data, msg_serial);
+                        msg_serial += 1;
+                        if ws_sink.send(Message::Text(frame)).await.is_err() {
                             break "response send failed".to_string();
                         }
                     }
@@ -770,7 +775,8 @@ pub fn spawn_ably_control_supervisor(
                         }
                         match ev {
                             CloudOutboundEvent::Hotkey(payload) => {
-                                let frame = build_ably_publish_frame(&channel_name, "hotkey", payload);
+                                let frame = build_ably_publish_frame(&channel_name, "hotkey", payload, msg_serial);
+                                msg_serial += 1;
                                 if ws_sink.send(Message::Text(frame)).await.is_err() {
                                     break "hotkey publish failed".to_string();
                                 }
@@ -782,7 +788,8 @@ pub fn spawn_ably_control_supervisor(
                                 if ready {
                                     last_selection_at = Some(Instant::now());
                                     pending_selection = None;
-                                    let frame = build_ably_publish_frame(&channel_name, "selection", payload);
+                                    let frame = build_ably_publish_frame(&channel_name, "selection", payload, msg_serial);
+                                    msg_serial += 1;
                                     if ws_sink.send(Message::Text(frame)).await.is_err() {
                                         break "selection publish failed".to_string();
                                     }
@@ -827,15 +834,18 @@ pub fn spawn_ably_control_supervisor(
                                             .to_string();
                                             let presence = serde_json::json!({
                                                 "action": 14,
+                                                "msgSerial": msg_serial,
                                                 "channel": channel_name,
                                                 "presence": [
                                                     {
                                                         "action": 2,
                                                         "data": presence_data,
+                                                        "encoding": "json",
                                                     }
                                                 ]
                                             })
                                             .to_string();
+                                            msg_serial += 1;
                                             let _ = ws_sink.send(Message::Text(presence)).await;
                                             state
                                                 .log(
@@ -873,8 +883,8 @@ pub fn spawn_ably_control_supervisor(
                                                 }
                                             }
                                         }
-                                        6 | 8 | 9 => {
-                                            // DISCONNECTED (6), CLOSED (8), ERROR (9)
+                                        6 | 8 | 9 | 13 => {
+                                            // DISCONNECTED (6), CLOSED (8), ERROR (9), DETACHED (13)
                                             let err_msg = msg
                                                 .get("error")
                                                 .and_then(|e| e.get("message"))
