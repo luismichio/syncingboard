@@ -11,6 +11,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [0.18.6] - 2026-12-08
+
+### Fixed
+- **Native Rust Ably `v=6` Protocol Framing & Resilience (`tauri-bridge/src-tauri/src/ably_client.rs`)** — added strictly monotonic `msgSerial` (`0, 1, 2, ...`, reset per connection) to all outbound Ably `PRESENCE` (`action: 14`) and `MESSAGE` (`action: 15`) frames in the single WebSocket writer loop, added `"encoding": "json"` to presence entries so Miro's Ably JS SDK decodes presence metadata as objects, and added automatic reconnect on transient channel `DETACHED` (`action: 13`) events.
+
 ## [0.18.5] - 2026-12-08
 
 ### Fixed
