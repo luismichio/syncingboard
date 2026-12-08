@@ -5,15 +5,15 @@ description: SyncingBoard privacy policy — what transient operational data we 
 
 # Privacy
 
-**Last updated:** 2026-07-26
+**Last updated:** 2026-12-09
 
 SyncingBoard is designed with privacy as a core principle. Your design data stays in your tools — we never store your frames, images, or personal files.
 
 ---
 
-## What we DO store (transient operational data)
+## What we DO store (operational data)
 
-We process minimal operational data to keep the service running, secure, and functional. All of it is **transient** — automatically deleted within minutes.
+We process minimal operational data to keep the service running, secure, and functional. Almost all of it is **transient** (automatically deleted within seconds to hours); the encrypted Miro OAuth token vault persists up to 60 days so you are not forced to re-authenticate across devices, and can be deleted immediately at any time by clicking **Disconnect Miro** in Settings.
 
 | Data | Purpose | Storage | Duration | Legal Basis |
 |------|---------|---------|----------|-------------|
@@ -65,11 +65,21 @@ The public documentation site uses Google Analytics (G-Q4W94QDWWC) to measure an
 
 ---
 
+## SyncingBridge Desktop App (Local-Only)
+
+If you use the optional **SyncingBridge** (Tauri v2) desktop app:
+
+- **Zero cloud design data:** Exported Figma images, in-memory FNV-1a byte-hash fingerprints (RAM-only, cleared on exit), and direct Miro REST API uploads stay 100% on your machine (**0 image bytes** sent to Vercel or Ably).
+- **Local configuration only:** Only small preference files (`hotkeys.json`, `cloud-settings.json`) are stored in your OS application config directory.
+- **Hosted Cloud Control Channel (optional):** When paired with hosted `syncingboard.com`, SyncingBridge sends lightweight JSON control messages (e.g., health, selection metadata, sync triggers) over TLS/Ably — never retained on disk by SyncingBoard or Ably. You can disable this toggle in **SyncingBridge → Settings** for strictly offline local self-hosting.
+
+---
+
 ## Self-hosted deployment
 
 If you self-host SyncingBoard (via Docker or Vercel clone), **no data leaves your infrastructure** except what you explicitly configure:
 
-- Ably: Optional — only needed for Penpot relay. You can run Figma-only without it.
+- Ably: Optional — used for Penpot relay and hosted SyncingBridge Cloud Control. Not needed for local `yarn local:tauri` self-hosting or Figma Cloud-only setups.
 - Redis: Optional — rate limiting falls back to in-memory on persistent hosts.
 - GA: Not loaded unless you configure `NEXT_PUBLIC_GA_ID`.
 
@@ -77,9 +87,10 @@ If you self-host SyncingBoard (via Docker or Vercel clone), **no data leaves you
 
 ## Your rights (GDPR)
 
-Since we store no personal data beyond ephemeral IP counters, there is nothing to access, rectify, or delete. If you have concerns, you can:
+You retain full control over any operational data associated with your session:
 
-- **Disable rate limiting:** `RATE_LIMIT_ENABLED=false`
+- **Delete your encrypted Miro OAuth token immediately:** Click **Disconnect Miro** in **Settings** (deletes the Redis vault record immediately via `DELETE /api/oauth/miro/vault`).
+- **Disable rate limiting (self-hosted):** `RATE_LIMIT_ENABLED=false`
 - **Decline analytics:** Click "DECLINE" on the cookie banner
 - **Use self-hosted:** Clone the repo and run on your own infrastructure
 
