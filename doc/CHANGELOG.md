@@ -11,6 +11,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [0.18.4] - 2026-12-08
+
 ### Added
 - **Native Rust SyncingBridge Performance Pipeline (`tauri-bridge/src-tauri/src/lib.rs`, `tauri-bridge/src-tauri/src/ably_client.rs`, `tauri-bridge/src/ablyBridge.ts`, `src/app/miro-plugin/useMiroSync.ts`, `src/app/miro-plugin/useFigmaImporter.ts`)** — added three native Rust optimizations for SyncingBridge:
   1. **Byte-Hash Unchanged-Frame Skip:** FNV-1a 64-bit + length content fingerprinting in Rust (`uploaded_image_hashes`) skips redundant Miro REST `PATCH` uploads when exported frame bytes are identical (0 Miro API credits, 0 network bytes).
