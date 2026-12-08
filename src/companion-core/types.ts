@@ -50,7 +50,7 @@ export interface SelectionPayload {
 
 export interface RelayCommand {
   id: string;
-  action: 'select' | 'export';
+  action: 'select' | 'export' | 'node-info';
   [key: string]: unknown;
 }
 

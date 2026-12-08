@@ -1103,6 +1103,61 @@ figma.ui.onmessage = async (msg) => {
     return;
   }
 
+  if (msg.action === 'node-info') {
+    if (EDITOR_TYPE !== 'figma') {
+      figma.ui.postMessage({
+        action: 'export-result',
+        requestId: msg.requestId,
+        data: null,
+        error: 'NODE_NOT_IN_OPEN_FILE',
+      });
+      return;
+    }
+    try {
+      const openFileKey = resolveFileKey();
+      if (msg.fileKey && openFileKey && openFileKey !== 'unknown' && msg.fileKey !== openFileKey) {
+        figma.ui.postMessage({
+          action: 'export-result',
+          requestId: msg.requestId,
+          data: null,
+          error: 'NODE_NOT_IN_OPEN_FILE',
+        });
+        return;
+      }
+
+      const rawId = typeof msg.shapeId === 'string' ? msg.shapeId : '';
+      let node = rawId ? await figma.getNodeByIdAsync(rawId) : null;
+      if (!node && rawId.includes('-')) {
+        node = await figma.getNodeByIdAsync(rawId.replace(/-/g, ':'));
+      }
+      if (!node) {
+        figma.ui.postMessage({
+          action: 'export-result',
+          requestId: msg.requestId,
+          data: null,
+          error: 'NODE_NOT_IN_OPEN_FILE',
+        });
+        return;
+      }
+
+      figma.ui.postMessage({
+        action: 'export-result',
+        requestId: msg.requestId,
+        data: {
+          name: node.name || '',
+        },
+      });
+    } catch (err) {
+      figma.ui.postMessage({
+        action: 'export-result',
+        requestId: msg.requestId,
+        data: null,
+        error: err && err.message ? err.message : 'Node lookup failed',
+      });
+    }
+    return;
+  }
+
   if (msg.action === 'export-shape') {
     if (EDITOR_TYPE !== 'figma') {
       figma.ui.postMessage({

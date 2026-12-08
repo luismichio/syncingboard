@@ -20,7 +20,7 @@ export type RelayJson = null | boolean | number | string | RelayJson[] | { [key:
 export interface RelayRequestBody {
   pairingId: string;
   platform?: 'figma' | 'penpot';
-  action: 'select' | 'export';
+  action: 'select' | 'export' | 'node-info';
   fileKey?: string;
   shapeId?: string;
   format?: 'svg' | 'png';
@@ -751,6 +751,53 @@ export interface LocalFigmaExportResult {
  * over the Tauri SyncingBridge (0 Figma REST API calls, 0 Ably, 0 Vercel).
  * Returns null if Tauri is disabled, unreachable, or the node is not in the currently open Figma file.
  */
+export async function fetchFigmaNodeNameLocally(
+  pairingId: string,
+  opts: { fileKey?: string; nodeId: string }
+): Promise<{ name: string } | null> {
+  if (typeof window === 'undefined' || !pairingId) return null;
+  if (localStorage.getItem('syncingboard_use_tauri') !== 'true') return null;
+
+  try {
+    if (getActiveBridgeTransport() === 'ably-bridge') {
+      const resp = await sendAblyBridgeCommand<{
+        ok?: boolean;
+        data?: { name?: string };
+      }>(
+        pairingId,
+        {
+          type: 'node-info',
+          fileKey: opts.fileKey,
+          nodeId: opts.nodeId,
+        },
+        10_000
+      );
+      if (resp.ok && typeof resp.data?.name === 'string' && resp.data.name.trim()) {
+        return { name: resp.data.name };
+      }
+      return null;
+    }
+
+    const res = await callLocalTauriRelay({
+      pairingId,
+      platform: 'figma',
+      action: 'node-info',
+      fileKey: opts.fileKey,
+      shapeId: opts.nodeId,
+      timeoutMs: 10_000,
+    });
+    if (res && typeof res === 'object' && !Array.isArray(res)) {
+      const obj = res as Record<string, unknown>;
+      if (typeof obj.name === 'string' && obj.name.trim()) {
+        return { name: obj.name };
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function exportFigmaNodeLocally(
   pairingId: string,
   opts: { fileKey?: string; nodeId: string; format: 'png' | 'svg'; scale: number }

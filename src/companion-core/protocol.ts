@@ -33,7 +33,10 @@ export function isHostMessage(data: unknown): data is HostToCompanionMessage {
 export function isRelayCommand(data: unknown): data is RelayCommand {
   if (!data || typeof data !== 'object') return false;
   const obj = data as { id?: unknown; action?: unknown };
-  return typeof obj.id === 'string' && (obj.action === 'select' || obj.action === 'export');
+  return (
+    typeof obj.id === 'string' &&
+    (obj.action === 'select' || obj.action === 'export' || obj.action === 'node-info')
+  );
 }
 
 /**

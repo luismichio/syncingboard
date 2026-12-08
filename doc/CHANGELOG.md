@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Added
+- **Zero-Cloud Frame Name Refresh via SyncingBridge (`figma-plugin/code.js`, `src/companion-core/runtime.ts`, `tauri-bridge/src-tauri/src/ably_client.rs`, `src/lib/sync/companionRelayClient.ts`, `src/app/miro-plugin/page.tsx`)** — added a lightweight `node-info` command so clicking the **Refresh frame name** icon in Miro queries the open Figma file locally via SyncingBridge (**0 Figma REST API calls**, no rate limit), falling back to `/api/figma/node-info` only when Bridge is disabled or the file is closed.
+
 ### Fixed
 - **Live Frame Name Refresh & Metadata Namespace on SyncingBridge (`src/app/miro-plugin/useMiroSelection.ts`, `src/app/miro-plugin/useMiroSync.ts`, `src/app/miro-plugin/useFigmaImporter.ts`)** — refreshed the Miro Sync tab selection automatically upon sync completion (`syncingboard:sync-complete`) so renamed Figma/Penpot/GitHub frames update immediately in the sidebar UI, and fixed Ably Bridge single/batch imports to write widget metadata under the canonical `'syncingboard'` namespace.
 
