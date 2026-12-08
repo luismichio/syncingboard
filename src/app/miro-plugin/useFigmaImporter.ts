@@ -207,53 +207,73 @@ export function useFigmaImporter(
         const positions = computeBatchImportPositions(figmaBatchNodes, { x, y });
         let importedCount = 0;
 
-        for (let i = 0; i < figmaBatchNodes.length; i++) {
-          const item = figmaBatchNodes[i];
-          const itemSafeName = decodeHtmlEntities(item.name || item.nodeId);
-          const itemTitleTag = `${itemSafeName} [FigmaSync|${item.fileKey}|${item.nodeId}]`;
-          const pos = positions[i] ?? { x, y };
-
-          if (i > 0) {
-            await new Promise((resolve) => setTimeout(resolve, 250));
+        if (isAblyBridge) {
+          if (!freshMiroToken) {
+            throw new Error('Miro token missing. Connect Miro to import via SyncingBridge.');
           }
           setSyncStatusParent(
-            `Importing ${i + 1}/${figmaBatchNodes.length}: "${itemSafeName}" via SyncingBridge...`,
+            `Importing ${figmaBatchNodes.length} frames via SyncingBridge...`,
             'progress'
           );
+          const batchTimeoutMs = Math.min(25_000 + figmaBatchNodes.length * 10_000, 180_000);
+          const bridgeRes = await sendAblyBridgeCommand<{
+            ok?: boolean;
+            error?: string;
+            data?: {
+              results?: Array<{
+                ok?: boolean;
+                itemId?: string;
+                nodeId?: string;
+                fileKey?: string;
+                name?: string;
+                error?: string;
+              }>;
+            };
+          }>(
+            pairingId,
+            {
+              type: 'batch-create-images',
+              boardId: boardInfo.id,
+              miroToken: freshMiroToken,
+              items: figmaBatchNodes.map((item, i) => {
+                const itemSafeName = decodeHtmlEntities(item.name || item.nodeId);
+                const itemTitleTag = `${itemSafeName} [FigmaSync|${item.fileKey}|${item.nodeId}]`;
+                const pos = positions[i] ?? { x, y };
+                return {
+                  fileKey: item.fileKey,
+                  nodeId: item.nodeId,
+                  nodeName: itemSafeName,
+                  title: itemTitleTag,
+                  format,
+                  scale: resolvedScale,
+                  x: pos.x,
+                  y: pos.y,
+                };
+              }),
+            },
+            batchTimeoutMs
+          );
 
-          if (isAblyBridge) {
-            if (!freshMiroToken) {
-              throw new Error('Miro token missing. Connect Miro to import via SyncingBridge.');
+          const results = bridgeRes.data?.results;
+          if (!bridgeRes.ok || !Array.isArray(results)) {
+            throw new Error(bridgeRes.error || 'SyncingBridge batch import failed.');
+          }
+
+          let firstBatchError: string | null = null;
+          for (let i = 0; i < figmaBatchNodes.length; i++) {
+            const item = figmaBatchNodes[i];
+            const itemSafeName = decodeHtmlEntities(item.name || item.nodeId);
+            const res = results[i];
+            if (!res?.ok || !res.itemId) {
+              if (!firstBatchError) {
+                firstBatchError =
+                  res?.error || `SyncingBridge batch import failed on "${itemSafeName}".`;
+              }
+              continue;
             }
-            const bridgeRes = await sendAblyBridgeCommand<{
-              ok?: boolean;
-              error?: string;
-              data?: { itemId?: string; name?: string };
-            }>(
-              pairingId,
-              {
-                type: 'create-image',
-                fileKey: item.fileKey,
-                nodeId: item.nodeId,
-                nodeName: itemSafeName,
-                title: itemTitleTag,
-                boardId: boardInfo.id,
-                miroToken: freshMiroToken,
-                format,
-                scale: resolvedScale,
-                x: pos.x,
-                y: pos.y,
-              },
-              30_000
-            );
-            if (!bridgeRes.ok || !bridgeRes.data?.itemId) {
-              throw new Error(
-                bridgeRes.error || `SyncingBridge batch import failed on "${itemSafeName}".`
-              );
-            }
-            const liveName = decodeHtmlEntities(bridgeRes.data.name || itemSafeName);
+            const liveName = decodeHtmlEntities(res.name || itemSafeName);
             const liveTitleTag = `${liveName} [FigmaSync|${item.fileKey}|${item.nodeId}]`;
-            const widget = await miro.board.getById(bridgeRes.data.itemId).catch(() => null);
+            const widget = await miro.board.getById(res.itemId).catch(() => null);
             if (widget) {
               widget.title = liveTitleTag;
               await widget.setMetadata('figmaSync', {
@@ -267,7 +287,26 @@ export function useFigmaImporter(
               await widget.sync().catch(() => {});
             }
             importedCount += 1;
-          } else {
+          }
+
+          if (firstBatchError) {
+            throw new Error(firstBatchError);
+          }
+        } else {
+          for (let i = 0; i < figmaBatchNodes.length; i++) {
+            const item = figmaBatchNodes[i];
+            const itemSafeName = decodeHtmlEntities(item.name || item.nodeId);
+            const itemTitleTag = `${itemSafeName} [FigmaSync|${item.fileKey}|${item.nodeId}]`;
+            const pos = positions[i] ?? { x, y };
+
+            if (i > 0) {
+              await new Promise((resolve) => setTimeout(resolve, 250));
+            }
+            setSyncStatusParent(
+              `Importing ${i + 1}/${figmaBatchNodes.length}: "${itemSafeName}" via SyncingBridge...`,
+              'progress'
+            );
+
             const localExport = await exportFigmaNodeLocally(pairingId, {
               fileKey: item.fileKey,
               nodeId: item.nodeId,

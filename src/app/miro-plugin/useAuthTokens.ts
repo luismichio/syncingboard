@@ -1,5 +1,11 @@
 import { useEffect, useState } from 'react';
-import { getValidToken, clearToken, saveToken, TokenData } from '@/lib/tokens';
+import {
+  getValidToken,
+  clearToken,
+  saveToken,
+  recordMiroVaultDiagnostic,
+  TokenData,
+} from '@/lib/tokens';
 import { trackEvent } from '@/lib/analytics';
 
 const MIRO_BOOT_WAIT_MS = 8000;
@@ -244,6 +250,10 @@ export function useAuthTokens(isInitMode: boolean | null) {
         setFigmaToken(normalized.accessToken);
         await saveToken('figma', normalized);
       } else if (platform === 'miro') {
+        const rawObj = rawTokens && typeof rawTokens === 'object' ? (rawTokens as Record<string, unknown>) : null;
+        if (rawObj && typeof rawObj.vaultSaveStatus === 'string') {
+          recordMiroVaultDiagnostic(`oauth:${rawObj.vaultSaveStatus}`);
+        }
         setMiroToken(normalized.accessToken);
         await saveToken('miro', normalized);
       } else {

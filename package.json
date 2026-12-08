@@ -1,6 +1,6 @@
 {
   "name": "syncingboard",
-  "version": "0.18.3",
+  "version": "0.18.4",
   "plan": "community",
   "private": true,
   "packageManager": "yarn@4.13.0",

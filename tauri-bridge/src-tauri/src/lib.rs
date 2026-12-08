@@ -1,3 +1,5 @@
+mod ably_client;
+
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
@@ -14,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use tokio::sync::{broadcast, watch, Mutex};
+use tokio::sync::{broadcast, mpsc, watch, Mutex};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{TrayIconBuilder, TrayIconEvent};
 use tauri::Manager;
@@ -39,14 +41,14 @@ impl Default for HotkeyConfig {
 }
 
 #[derive(Clone)]
-struct AppState {
+pub(crate) struct AppState {
     // pairing_id -> broadcast sender for local relay: (sender_connection_id, json_payload)
     channels: Arc<Mutex<HashMap<String, broadcast::Sender<(u64, String)>>>>,
     // Monotonic connection ID generator (prevents self-echo on broadcast)
     next_conn_id: Arc<AtomicU64>,
     // Live active WebSocket connection counter
     active_connections: Arc<Mutex<usize>>,
-    sources_count: Arc<Mutex<usize>>,
+    pub(crate) sources_count: Arc<Mutex<usize>>,
     targets_count: Arc<Mutex<usize>>,
     // Whether the local WebSocket broker is accepting connections
     broker_enabled: Arc<Mutex<bool>>,
@@ -62,6 +64,11 @@ struct AppState {
     last_hotkey_at: Arc<Mutex<HashMap<String, std::time::Instant>>>,
     // Live service connections (figma = local Figma companion connected; miro = linked)
     service_connections: Arc<Mutex<HashMap<String, bool>>>,
+    // Byte-hash cache of last uploaded image per (boardId|itemId|format|preserveSize) to skip unchanged Miro PATCHes
+    uploaded_image_hashes: Arc<Mutex<HashMap<String, (usize, u64)>>>,
+    // Native Rust Ably control channel desired state & outbound event bus (WKWebView-independent)
+    cloud_desired_tx: Arc<watch::Sender<ably_client::CloudControlDesired>>,
+    cloud_event_tx: mpsc::UnboundedSender<ably_client::CloudOutboundEvent>,
     app_handle: Arc<Mutex<Option<tauri::AppHandle>>>,
 }
 
@@ -82,13 +89,30 @@ impl AppState {
         }
     }
 
-    async fn emit_event(&self, event_name: &str, payload: serde_json::Value) {
-        if let Some(handle) = self.app_handle.lock().await.as_ref() {
-            let _ = handle.emit(event_name, payload);
+    pub(crate) async fn set_cloud_miro_connected(&self, connected: bool) {
+        self.set_service_connection("miro", connected).await;
+        let mut t = self.targets_count.lock().await;
+        if connected && *t == 0 {
+            *t = 1;
+        } else if !connected && *t > 0 {
+            *t = 0;
         }
+        drop(t);
+        let sessions = *self.active_connections.lock().await;
+        let enabled = *self.broker_enabled.lock().await;
+        self.emit_status(if enabled { "active" } else { "paused" }, sessions, None)
+            .await;
     }
 
-    async fn log(&self, service: &str, message: impl Into<String>) {
+    fn update_cloud_desired(&self, f: impl FnOnce(&mut ably_client::CloudControlDesired)) {
+        self.cloud_desired_tx.send_modify(f);
+    }
+
+    fn send_cloud_event(&self, ev: ably_client::CloudOutboundEvent) {
+        let _ = self.cloud_event_tx.send(ev);
+    }
+
+    pub(crate) async fn log(&self, service: &str, message: impl Into<String>) {
         let msg: String = message.into();
         let sessions = *self.active_connections.lock().await;
         let enabled = *self.broker_enabled.lock().await;
@@ -159,19 +183,12 @@ impl AppState {
             let _ = sender.send((0, payload.clone()));
         }
 
-        // Also notify the SyncingBridge WebView so Ably Cloud Control mode can forward hotkeys
-        self.emit_event(
-            "bridge_source_event",
-            serde_json::json!({
-                "event": "hotkey",
-                "payload": {
-                    "action": action,
-                    "shortcut": shortcut_label,
-                    "ts": Date_now_secs(),
-                }
-            }),
-        )
-        .await;
+        // Forward hotkey directly to native Rust Ably control channel (WKWebView-independent)
+        self.send_cloud_event(ably_client::CloudOutboundEvent::Hotkey(serde_json::json!({
+            "action": action,
+            "shortcut": shortcut_label,
+            "ts": Date_now_secs(),
+        })));
 
         self.log(
             "Hotkey",
@@ -179,6 +196,61 @@ impl AppState {
         )
         .await;
     }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CloudSettingsConfig {
+    enabled: bool,
+    api_base: String,
+}
+
+impl Default for CloudSettingsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            api_base: ably_client::DEFAULT_CLOUD_API_BASE.to_string(),
+        }
+    }
+}
+
+fn cloud_settings_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
+    app.path()
+        .app_config_dir()
+        .ok()
+        .map(|dir| dir.join("cloud-settings.json"))
+}
+
+fn load_cloud_settings_from_disk(app: &tauri::AppHandle) -> CloudSettingsConfig {
+    if let Some(path) = cloud_settings_path(app) {
+        if let Ok(content) = std::fs::read_to_string(&path) {
+            if let Ok(cfg) = serde_json::from_str::<CloudSettingsConfig>(&content) {
+                return cfg;
+            }
+        }
+    }
+    CloudSettingsConfig::default()
+}
+
+fn save_cloud_settings_to_disk(app: &tauri::AppHandle, cfg: &CloudSettingsConfig) {
+    if let Some(path) = cloud_settings_path(app) {
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if let Ok(json) = serde_json::to_string_pretty(cfg) {
+            let _ = std::fs::write(&path, json);
+        }
+    }
+}
+
+fn hash_image_bytes(bytes: &[u8]) -> (usize, u64) {
+    // 64-bit FNV-1a + exact byte length: <1ms even on 10 MB PNGs, zero extra crates
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    (bytes.len(), hash)
 }
 
 fn hotkeys_config_path(app: &tauri::AppHandle) -> Option<std::path::PathBuf> {
@@ -295,6 +367,8 @@ struct WsPayload {
 pub fn run() {
     let (port_tx, port_rx) = watch::channel(4401u16);
     let (enabled_tx, _enabled_rx) = watch::channel(true);
+    let (cloud_desired_tx, cloud_desired_rx) = watch::channel(ably_client::CloudControlDesired::default());
+    let (cloud_event_tx, cloud_event_rx) = mpsc::unbounded_channel();
     let state = AppState {
         channels: Arc::new(Mutex::new(HashMap::new())),
         next_conn_id: Arc::new(AtomicU64::new(1)),
@@ -308,12 +382,20 @@ pub fn run() {
         hotkeys: Arc::new(Mutex::new(HotkeyConfig::default())),
         last_hotkey_at: Arc::new(Mutex::new(HashMap::new())),
         service_connections: Arc::new(Mutex::new(HashMap::new())),
+        uploaded_image_hashes: Arc::new(Mutex::new(HashMap::new())),
+        cloud_desired_tx: Arc::new(cloud_desired_tx),
+        cloud_event_tx,
         app_handle: Arc::new(Mutex::new(None)),
     };
 
     let state_clone = state.clone();
     tauri::async_runtime::spawn(async move {
         start_local_server(state_clone, port_rx).await;
+    });
+
+    let ably_state = state.clone();
+    tauri::async_runtime::spawn(async move {
+        ably_client::spawn_ably_control_supervisor(ably_state, cloud_desired_rx, cloud_event_rx);
     });
 
     tauri::Builder::default()
@@ -326,6 +408,8 @@ pub fn run() {
             set_broker_port,
             get_hotkeys,
             set_hotkeys,
+            get_cloud_control_config,
+            set_cloud_control_config,
             bridge_request_local,
             bridge_patch_miro_image,
             bridge_create_miro_image,
@@ -335,6 +419,13 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             let app_handle_clone = state.app_handle.clone();
+            let loaded_cloud = load_cloud_settings_from_disk(&handle);
+            state.update_cloud_desired(|d| {
+                d.enabled = loaded_cloud.enabled;
+                if !loaded_cloud.api_base.trim().is_empty() {
+                    d.api_base = loaded_cloud.api_base.clone();
+                }
+            });
             let loaded_hotkeys = load_hotkeys_from_disk(&handle);
             let hotkeys_state = state.clone();
             let hotkeys_for_setup = loaded_hotkeys.clone();
@@ -669,24 +760,15 @@ async fn handle_ws_socket(socket: WebSocket, state: AppState) {
                                                 *t += 1;
                                                 drop(t);
                                                 state.set_service_connection("miro", true).await;
-                                                state.emit_event(
-                                                    "bridge_local_target",
-                                                    serde_json::json!({ "active": true }),
-                                                ).await;
+                                                state.update_cloud_desired(|d| d.has_local_target = true);
                                             } else {
                                                 let mut s = state.sources_count.lock().await;
                                                 *s += 1;
-                                                let sources_now = *s;
                                                 drop(s);
                                                 state.set_service_connection("figma", true).await;
-                                                state.emit_event(
-                                                    "bridge_pairing_active",
-                                                    serde_json::json!({
-                                                        "pairingId": pid,
-                                                        "active": true,
-                                                        "sources": sources_now,
-                                                    }),
-                                                ).await;
+                                                state.update_cloud_desired(|d| {
+                                                    d.pairing_id = Some(pid.to_string());
+                                                });
                                                 state.log(
                                                     platform_label,
                                                     format!("Connected \u{2014} {} Companion plugin is now linked to SyncingBridge (channel {})", platform_label, pid),
@@ -726,14 +808,9 @@ async fn handle_ws_socket(socket: WebSocket, state: AppState) {
                                             state.log("Transport", format!("[Channel: {}] Companion -> Miro: Result delivered ({} bytes)", pid, text.len())).await;
                                         } else if event_name == "selection" {
                                             state.log("Transport", format!("[Channel: {}] Companion -> Miro: Live selection stream ({} bytes)", pid, text.len())).await;
-                                            state.emit_event(
-                                                "bridge_source_event",
-                                                serde_json::json!({
-                                                    "pairingId": pid,
-                                                    "event": "selection",
-                                                    "payload": parsed.payload,
-                                                }),
-                                            ).await;
+                                            if let Some(sel_payload) = parsed.payload.clone() {
+                                                state.send_cloud_event(ably_client::CloudOutboundEvent::Selection(sel_payload));
+                                            }
                                         } else {
                                             state.log("Transport", format!("[Channel: {}] Relayed '{}' ({} bytes)", pid, event_name, text.len())).await;
                                         }
@@ -830,10 +907,7 @@ async fn handle_ws_socket(socket: WebSocket, state: AppState) {
                 drop(t);
                 if remaining == 0 {
                     state.set_service_connection("miro", false).await;
-                    state.emit_event(
-                        "bridge_local_target",
-                        serde_json::json!({ "active": false }),
-                    ).await;
+                    state.update_cloud_desired(|d| d.has_local_target = false);
                 }
             } else {
                 let mut s = state.sources_count.lock().await;
@@ -842,14 +916,7 @@ async fn handle_ws_socket(socket: WebSocket, state: AppState) {
                 drop(s);
                 if remaining == 0 {
                     state.set_service_connection("figma", false).await;
-                    state.emit_event(
-                        "bridge_pairing_active",
-                        serde_json::json!({
-                            "pairingId": current_pairing_id,
-                            "active": false,
-                            "sources": 0,
-                        }),
-                    ).await;
+                    state.update_cloud_desired(|d| d.pairing_id = None);
                 }
             }
         }
@@ -921,27 +988,25 @@ async fn handle_health(State(state): State<AppState>) -> impl IntoResponse {
 /// Called once by the Miro plugin when the user connects to the bridge.
 async fn handle_miro_connect(State(state): State<AppState>) -> impl IntoResponse {
     state.set_service_connection("miro", true).await;
-    state
-        .emit_event("bridge_local_target", serde_json::json!({ "active": true }))
-        .await;
+    state.update_cloud_desired(|d| d.has_local_target = true);
     state.log("Miro", "Connected \u{2014} SyncingBoard plugin is now linked to SyncingBridge").await;
     (StatusCode::OK, Json(serde_json::json!({ "status": "connected" })))
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MiroUpdateImageRequest {
-    board_id: String,
-    item_id: String,
+pub(crate) struct MiroUpdateImageRequest {
+    pub(crate) board_id: String,
+    pub(crate) item_id: String,
     #[serde(default)]
-    node_name: String,
+    pub(crate) node_name: String,
     #[serde(default)]
-    width: Option<f64>,
-    data_url: String,
+    pub(crate) width: Option<f64>,
+    pub(crate) data_url: String,
     #[serde(default = "default_format")]
-    format: String,
+    pub(crate) format: String,
     #[serde(default)]
-    preserve_size: bool,
+    pub(crate) preserve_size: bool,
 }
 
 fn default_format() -> String {
@@ -983,7 +1048,7 @@ fn decode_image_data_url(data_url: &str, format: &str) -> Result<(Vec<u8>, &'sta
 }
 
 /// Shared direct Miro REST API v2 multipart PATCH implementation (50 MB limit, 0 Vercel calls).
-async fn perform_miro_image_patch(
+pub(crate) async fn perform_miro_image_patch(
     state: &AppState,
     miro_token: &str,
     body: &MiroUpdateImageRequest,
@@ -1011,6 +1076,34 @@ async fn perform_miro_image_patch(
         .map_err(|msg| (StatusCode::BAD_REQUEST, msg))?;
 
     let byte_len = image_bytes.len();
+    let fingerprint = hash_image_bytes(&image_bytes);
+    let cache_key = format!(
+        "{}|{}|{}|{}",
+        body.board_id,
+        body.item_id,
+        body.format.to_ascii_lowercase(),
+        body.preserve_size
+    );
+    {
+        let cache = state.uploaded_image_hashes.lock().await;
+        if cache.get(&cache_key) == Some(&fingerprint) {
+            state
+                .log(
+                    "Miro",
+                    format!(
+                        "Direct image PATCH skipped — unchanged ({}, {} KB, 0 Miro API credits)",
+                        body.item_id,
+                        byte_len / 1024
+                    ),
+                )
+                .await;
+            return Ok(serde_json::json!({
+                "id": body.item_id,
+                "skipped": true,
+                "unchanged": true,
+            }));
+        }
+    }
     let is_valid_miro_id = |id: &str| -> bool {
         !id.is_empty()
             && id.len() <= 128
@@ -1163,6 +1256,14 @@ async fn perform_miro_image_patch(
         }
     }
 
+    {
+        let mut cache = state.uploaded_image_hashes.lock().await;
+        if cache.len() > 500 {
+            cache.clear();
+        }
+        cache.insert(cache_key, fingerprint);
+    }
+
     let label = if body.node_name.is_empty() {
         body.item_id.as_str()
     } else {
@@ -1203,10 +1304,9 @@ async fn handle_miro_update_image(
 }
 
 /// Tauri IPC command: send a local command to Figma Companion on ws://127.0.0.1 and await its result.
-#[tauri::command]
-async fn bridge_request_local(
-    state: tauri::State<'_, AppState>,
-    pairing_id: String,
+pub(crate) async fn request_local_internal(
+    state: &AppState,
+    pairing_id: &str,
     payload: serde_json::Value,
     timeout_ms: Option<u64>,
 ) -> Result<serde_json::Value, String> {
@@ -1218,7 +1318,7 @@ async fn bridge_request_local(
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    let bcast_sender = state.get_or_create_channel(&pairing_id).await;
+    let bcast_sender = state.get_or_create_channel(pairing_id).await;
     let mut rx = bcast_sender.subscribe();
     let msg = serde_json::json!({
         "action": "broadcast",
@@ -1289,23 +1389,72 @@ async fn bridge_request_local(
     }
 }
 
+#[tauri::command]
+async fn bridge_request_local(
+    state: tauri::State<'_, AppState>,
+    pairing_id: String,
+    payload: serde_json::Value,
+    timeout_ms: Option<u64>,
+) -> Result<serde_json::Value, String> {
+    request_local_internal(&state, &pairing_id, payload, timeout_ms).await
+}
+
+#[tauri::command]
+async fn get_cloud_control_config(
+    state: tauri::State<'_, AppState>,
+) -> Result<CloudSettingsConfig, String> {
+    let d = state.cloud_desired_tx.borrow();
+    Ok(CloudSettingsConfig {
+        enabled: d.enabled,
+        api_base: d.api_base.clone(),
+    })
+}
+
+#[tauri::command]
+async fn set_cloud_control_config(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    enabled: bool,
+    api_base: Option<String>,
+) -> Result<(), String> {
+    let mut persisted_base = ably_client::DEFAULT_CLOUD_API_BASE.to_string();
+    state.update_cloud_desired(|d| {
+        d.enabled = enabled;
+        if let Some(base) = api_base {
+            let trimmed = base.trim();
+            if !trimmed.is_empty() {
+                d.api_base = trimmed.to_string();
+            }
+        }
+        persisted_base = d.api_base.clone();
+    });
+    save_cloud_settings_to_disk(
+        &app,
+        &CloudSettingsConfig {
+            enabled,
+            api_base: persisted_base,
+        },
+    );
+    Ok(())
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct MiroCreateImageRequest {
-    board_id: String,
+pub(crate) struct MiroCreateImageRequest {
+    pub(crate) board_id: String,
     #[serde(default)]
-    title: String,
-    data_url: String,
+    pub(crate) title: String,
+    pub(crate) data_url: String,
     #[serde(default = "default_format")]
-    format: String,
+    pub(crate) format: String,
     #[serde(default)]
-    x: Option<f64>,
+    pub(crate) x: Option<f64>,
     #[serde(default)]
-    y: Option<f64>,
+    pub(crate) y: Option<f64>,
 }
 
 /// Shared direct Miro REST API v2 multipart POST image creation (50 MB limit, 0 Vercel calls).
-async fn perform_miro_image_create(
+pub(crate) async fn perform_miro_image_create(
     state: &AppState,
     miro_token: &str,
     body: &MiroCreateImageRequest,
@@ -1333,6 +1482,7 @@ async fn perform_miro_image_create(
         .map_err(|msg| (StatusCode::BAD_REQUEST, msg))?;
 
     let byte_len = image_bytes.len();
+    let fingerprint = hash_image_bytes(&image_bytes);
     let mut parsed_url = reqwest::Url::parse("https://api.miro.com/v2/boards/")
         .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "Failed to construct Miro API URL".to_string()))?;
     if let Ok(mut segments) = parsed_url.path_segments_mut() {
@@ -1391,6 +1541,15 @@ async fn perform_miro_image_create(
     let created: serde_json::Value = serde_json::from_str(&res_text)
         .unwrap_or_else(|_| serde_json::json!({ "raw": res_text }));
     let created_id = created.get("id").and_then(|v| v.as_str()).unwrap_or("unknown");
+    if created_id != "unknown" {
+        let mut cache = state.uploaded_image_hashes.lock().await;
+        if cache.len() >= 500 {
+            cache.clear();
+        }
+        let fmt_lc = body.format.to_ascii_lowercase();
+        cache.insert(format!("{}|{}|{}|true", body.board_id, created_id, fmt_lc), fingerprint);
+        cache.insert(format!("{}|{}|{}|false", body.board_id, created_id, fmt_lc), fingerprint);
+    }
     state
         .log(
             "Miro",
@@ -1585,6 +1744,8 @@ mod tests {
     async fn prunes_empty_channels_on_disconnect() {
         let (port_tx, _port_rx) = watch::channel(4401u16);
         let (enabled_tx, _enabled_rx) = watch::channel(true);
+        let (cloud_desired_tx, _cloud_desired_rx) = watch::channel(ably_client::CloudControlDesired::default());
+        let (cloud_event_tx, _cloud_event_rx) = mpsc::unbounded_channel();
         let state = AppState {
             channels: Arc::new(Mutex::new(HashMap::new())),
             next_conn_id: Arc::new(AtomicU64::new(1)),
@@ -1596,8 +1757,11 @@ mod tests {
             broker_port: Arc::new(Mutex::new(4401)),
             port_tx: Arc::new(port_tx),
             hotkeys: Arc::new(Mutex::new(HotkeyConfig::default())),
-        last_hotkey_at: Arc::new(Mutex::new(HashMap::new())),
+            last_hotkey_at: Arc::new(Mutex::new(HashMap::new())),
             service_connections: Arc::new(Mutex::new(HashMap::new())),
+            uploaded_image_hashes: Arc::new(Mutex::new(HashMap::new())),
+            cloud_desired_tx: Arc::new(cloud_desired_tx),
+            cloud_event_tx,
             app_handle: Arc::new(Mutex::new(None)),
         };
 

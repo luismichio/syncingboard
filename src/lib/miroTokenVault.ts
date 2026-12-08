@@ -128,6 +128,77 @@ export function decryptVaultRecord(encoded: string, secretOverride?: string): Mi
   }
 }
 
+export type MiroIdTokenFailureReason =
+  | 'missing_token'
+  | 'malformed_jwt'
+  | 'unsupported_alg'
+  | 'invalid_signature'
+  | 'jwt_expired'
+  | 'missing_claims';
+
+export type MiroIdTokenVerificationResult =
+  | { ok: true; identity: VerifiedMiroIdentity }
+  | { ok: false; reason: MiroIdTokenFailureReason };
+
+function coerceEntityId(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(Math.trunc(value));
+  return '';
+}
+
+/**
+ * Verifies a Miro Web SDK v2 `miro.board.getIdToken()` JWT (HS256 signed with MIRO_CLIENT_SECRET)
+ * and returns a structured failure reason for non-sensitive diagnostics.
+ */
+export function verifyMiroIdTokenDetailed(
+  jwt: string,
+  clientSecret: string,
+  nowMs: number = Date.now()
+): MiroIdTokenVerificationResult {
+  if (!jwt || !clientSecret) return { ok: false, reason: 'missing_token' };
+  const parts = jwt.trim().split('.');
+  if (parts.length !== 3) return { ok: false, reason: 'malformed_jwt' };
+
+  const [headerB64, payloadB64, sigB64] = parts;
+  if (!headerB64 || !payloadB64 || !sigB64) return { ok: false, reason: 'malformed_jwt' };
+
+  try {
+    const headerRaw = Buffer.from(headerB64, 'base64url').toString('utf8');
+    const header = JSON.parse(headerRaw) as Record<string, unknown>;
+    if (header.alg !== 'HS256') return { ok: false, reason: 'unsupported_alg' };
+
+    const expectedSig = crypto
+      .createHmac('sha256', clientSecret)
+      .update(`${headerB64}.${payloadB64}`)
+      .digest();
+    const providedSig = Buffer.from(sigB64, 'base64url');
+    if (expectedSig.length !== providedSig.length) return { ok: false, reason: 'invalid_signature' };
+    if (!crypto.timingSafeEqual(expectedSig, providedSig)) {
+      return { ok: false, reason: 'invalid_signature' };
+    }
+
+    const payloadRaw = Buffer.from(payloadB64, 'base64url').toString('utf8');
+    const payload = JSON.parse(payloadRaw) as Record<string, unknown>;
+
+    if (typeof payload.exp === 'number') {
+      const nowSec = Math.floor(nowMs / 1000);
+      if (nowSec > payload.exp + CLOCK_SKEW_SECONDS) {
+        return { ok: false, reason: 'jwt_expired' };
+      }
+    }
+
+    const userId = coerceEntityId(payload.user ?? payload.sub);
+    const teamId = coerceEntityId(payload.team ?? payload.team_id);
+    if (!isValidMiroEntityId(userId) || !isValidMiroEntityId(teamId)) {
+      return { ok: false, reason: 'missing_claims' };
+    }
+
+    return { ok: true, identity: { userId, teamId } };
+  } catch {
+    return { ok: false, reason: 'malformed_jwt' };
+  }
+}
+
 /**
  * Verifies a Miro Web SDK v2 `miro.board.getIdToken()` JWT (HS256 signed with MIRO_CLIENT_SECRET).
  */
@@ -136,44 +207,8 @@ export function verifyMiroIdToken(
   clientSecret: string,
   nowMs: number = Date.now()
 ): VerifiedMiroIdentity | null {
-  if (!jwt || !clientSecret) return null;
-  const parts = jwt.trim().split('.');
-  if (parts.length !== 3) return null;
-
-  const [headerB64, payloadB64, sigB64] = parts;
-  if (!headerB64 || !payloadB64 || !sigB64) return null;
-
-  try {
-    const headerRaw = Buffer.from(headerB64, 'base64url').toString('utf8');
-    const header = JSON.parse(headerRaw) as Record<string, unknown>;
-    if (header.alg !== 'HS256') return null;
-
-    const expectedSig = crypto
-      .createHmac('sha256', clientSecret)
-      .update(`${headerB64}.${payloadB64}`)
-      .digest();
-    const providedSig = Buffer.from(sigB64, 'base64url');
-    if (expectedSig.length !== providedSig.length) return null;
-    if (!crypto.timingSafeEqual(expectedSig, providedSig)) return null;
-
-    const payloadRaw = Buffer.from(payloadB64, 'base64url').toString('utf8');
-    const payload = JSON.parse(payloadRaw) as Record<string, unknown>;
-
-    if (typeof payload.exp === 'number') {
-      const nowSec = Math.floor(nowMs / 1000);
-      if (nowSec > payload.exp + CLOCK_SKEW_SECONDS) {
-        return null;
-      }
-    }
-
-    const userId = typeof payload.user === 'string' ? payload.user.trim() : '';
-    const teamId = typeof payload.team === 'string' ? payload.team.trim() : '';
-    if (!isValidMiroEntityId(userId) || !isValidMiroEntityId(teamId)) return null;
-
-    return { userId, teamId };
-  } catch {
-    return null;
-  }
+  const result = verifyMiroIdTokenDetailed(jwt, clientSecret, nowMs);
+  return result.ok ? result.identity : null;
 }
 
 async function upstashCommand(args: (string | number)[]): Promise<unknown> {
