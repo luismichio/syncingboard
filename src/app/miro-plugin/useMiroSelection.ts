@@ -251,6 +251,7 @@ export function useMiroSelection(isInitMode: boolean | null) {
 
         savedHandler = handleSelection;
         await handleSelection();
+        window.addEventListener('syncingboard:sync-complete', handleSelection);
         try {
           miro.board.ui.on('selection:update', handleSelection);
         } catch (err: unknown) {
@@ -269,6 +270,9 @@ export function useMiroSelection(isInitMode: boolean | null) {
     return () => {
       active = false;
       clearBootTimers();
+      if (savedHandler) {
+        window.removeEventListener('syncingboard:sync-complete', savedHandler);
+      }
       if (savedMiro && savedHandler) {
         try {
           savedMiro.board.ui.off('selection:update', savedHandler);

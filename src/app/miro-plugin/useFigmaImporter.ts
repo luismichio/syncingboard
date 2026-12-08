@@ -276,7 +276,7 @@ export function useFigmaImporter(
             const widget = await miro.board.getById(res.itemId).catch(() => null);
             if (widget) {
               widget.title = liveTitleTag;
-              await widget.setMetadata('figmaSync', {
+              await widget.setMetadata('syncingboard', {
                 fileKey: item.fileKey,
                 nodeId: item.nodeId,
                 nodeName: liveName,
@@ -420,7 +420,7 @@ export function useFigmaImporter(
             const widget = await miro.board.getById(createdId).catch(() => null);
             if (widget) {
               widget.title = liveTitleTag;
-              await widget.setMetadata('figmaSync', {
+              await widget.setMetadata('syncingboard', {
                 fileKey: figmaNodeInfo.fileKey,
                 nodeId: figmaNodeInfo.nodeId,
                 nodeName: liveName,

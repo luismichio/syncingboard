@@ -11,6 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Fixed
+- **Live Frame Name Refresh & Metadata Namespace on SyncingBridge (`src/app/miro-plugin/useMiroSelection.ts`, `src/app/miro-plugin/useMiroSync.ts`, `src/app/miro-plugin/useFigmaImporter.ts`)** — refreshed the Miro Sync tab selection automatically upon sync completion (`syncingboard:sync-complete`) so renamed Figma/Penpot/GitHub frames update immediately in the sidebar UI, and fixed Ably Bridge single/batch imports to write widget metadata under the canonical `'syncingboard'` namespace.
+
 ## [0.18.6] - 2026-12-08
 
 ### Fixed

@@ -824,6 +824,7 @@ throw new Error(communityMessage);
       void broadcastSyncActivity(pairingId, `Sync completed: updated ${updatedCount} screen(s) on Miro board.`);
 
       try {
+        window.dispatchEvent(new CustomEvent('syncingboard:sync-complete'));
         const syncChannel = new BroadcastChannel('figma_miro_sync');
         syncChannel.postMessage({ type: 'SYNC_COMPLETE' });
         syncChannel.close();
