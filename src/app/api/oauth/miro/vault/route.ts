@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { withRateLimit } from '@/lib/rate-limit';
 import {
   deleteMiroVaultToken,
-  getOrRefreshMiroVaultToken,
+  getOrRefreshMiroVaultTokenDetailed,
   isMiroVaultConfigured,
   verifyMiroIdTokenDetailed,
   type VerifiedMiroIdentity,
@@ -53,16 +53,16 @@ async function getHandler(request: Request): Promise<NextResponse> {
   }
 
   try {
-    const token = await getOrRefreshMiroVaultToken(
+    const result = await getOrRefreshMiroVaultTokenDetailed(
       auth.identity.teamId,
       auth.identity.userId,
       miroClientId,
       auth.miroClientSecret
     );
-    if (!token) {
-      return NextResponse.json({ connected: false, reason: 'vault_miss_or_expired' }, { status: 404 });
+    if (!result.ok) {
+      return NextResponse.json({ connected: false, reason: result.reason }, { status: 404 });
     }
-    return NextResponse.json(token, {
+    return NextResponse.json(result.token, {
       status: 200,
       headers: { 'Cache-Control': 'no-store' },
     });

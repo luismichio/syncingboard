@@ -245,16 +245,38 @@ export async function saveMiroVaultToken(
   return true;
 }
 
+export type MiroVaultLookupFailureReason =
+  | 'no_record'
+  | 'decrypt_failed'
+  | 'expired_no_refresh_token'
+  | 'refresh_rejected';
+
+export type MiroVaultLookupResult =
+  | { ok: true; token: MiroVaultPublicToken }
+  | { ok: false; reason: MiroVaultLookupFailureReason };
+
+async function readMiroVaultRecordDetailed(
+  teamId: string,
+  userId: string
+): Promise<{ ok: true; record: MiroVaultRecord } | { ok: false; reason: 'no_record' | 'decrypt_failed' }> {
+  if (!isMiroVaultConfigured()) return { ok: false, reason: 'no_record' };
+  if (!isValidMiroEntityId(teamId) || !isValidMiroEntityId(userId)) {
+    return { ok: false, reason: 'no_record' };
+  }
+
+  const raw = await upstashCommand(['GET', vaultKey(teamId, userId)]);
+  if (typeof raw !== 'string' || !raw) return { ok: false, reason: 'no_record' };
+  const decrypted = decryptVaultRecord(raw);
+  if (!decrypted) return { ok: false, reason: 'decrypt_failed' };
+  return { ok: true, record: decrypted };
+}
+
 export async function getMiroVaultToken(
   teamId: string,
   userId: string
 ): Promise<MiroVaultRecord | null> {
-  if (!isMiroVaultConfigured()) return null;
-  if (!isValidMiroEntityId(teamId) || !isValidMiroEntityId(userId)) return null;
-
-  const raw = await upstashCommand(['GET', vaultKey(teamId, userId)]);
-  if (typeof raw !== 'string' || !raw) return null;
-  return decryptVaultRecord(raw);
+  const res = await readMiroVaultRecordDetailed(teamId, userId);
+  return res.ok ? res.record : null;
 }
 
 export async function deleteMiroVaultToken(teamId: string, userId: string): Promise<boolean> {
@@ -282,21 +304,24 @@ function toPublicToken(record: MiroVaultRecord): MiroVaultPublicToken {
  * Returns a valid Miro access token for `(teamId, userId)`, refreshing via Miro's
  * rotating refresh token under a distributed Redis lock when close to expiry.
  *
- * Returns `null` if no vault record exists or if Miro rejected the refresh token.
+ * Returns a structured failure reason when no valid token can be returned.
  */
-export async function getOrRefreshMiroVaultToken(
+export async function getOrRefreshMiroVaultTokenDetailed(
   teamId: string,
   userId: string,
   clientId: string,
   clientSecret: string
-): Promise<MiroVaultPublicToken | null> {
-  const current = await getMiroVaultToken(teamId, userId);
-  if (!current) return null;
+): Promise<MiroVaultLookupResult> {
+  const initial = await readMiroVaultRecordDetailed(teamId, userId);
+  if (!initial.ok) return { ok: false, reason: initial.reason };
+  const current = initial.record;
   if (!isRecordExpiring(current)) {
-    return toPublicToken(current);
+    return { ok: true, token: toPublicToken(current) };
   }
   if (!current.refreshToken) {
-    return Date.now() < current.expiresAt ? toPublicToken(current) : null;
+    return Date.now() < current.expiresAt
+      ? { ok: true, token: toPublicToken(current) }
+      : { ok: false, reason: 'expired_no_refresh_token' };
   }
 
   const lockKey = vaultLockKey(teamId, userId);
@@ -309,22 +334,27 @@ export async function getOrRefreshMiroVaultToken(
       await new Promise((r) => setTimeout(r, LOCK_WAIT_DELAY_MS));
       const updated = await getMiroVaultToken(teamId, userId);
       if (updated && !isRecordExpiring(updated)) {
-        return toPublicToken(updated);
+        return { ok: true, token: toPublicToken(updated) };
       }
     }
     const fallback = await getMiroVaultToken(teamId, userId);
-    return fallback && Date.now() < fallback.expiresAt ? toPublicToken(fallback) : null;
+    return fallback && Date.now() < fallback.expiresAt
+      ? { ok: true, token: toPublicToken(fallback) }
+      : { ok: false, reason: 'refresh_rejected' };
   }
 
   try {
     // Re-read inside the lock in case another worker rotated just before we acquired it
-    const latest = await getMiroVaultToken(teamId, userId);
-    if (!latest) return null;
+    const latestRes = await readMiroVaultRecordDetailed(teamId, userId);
+    if (!latestRes.ok) return { ok: false, reason: latestRes.reason };
+    const latest = latestRes.record;
     if (!isRecordExpiring(latest)) {
-      return toPublicToken(latest);
+      return { ok: true, token: toPublicToken(latest) };
     }
     if (!latest.refreshToken) {
-      return Date.now() < latest.expiresAt ? toPublicToken(latest) : null;
+      return Date.now() < latest.expiresAt
+        ? { ok: true, token: toPublicToken(latest) }
+        : { ok: false, reason: 'expired_no_refresh_token' };
     }
 
     const controller = new AbortController();
@@ -357,7 +387,7 @@ export async function getOrRefreshMiroVaultToken(
       if (response.status === 400 || response.status === 401) {
         await deleteMiroVaultToken(teamId, userId).catch(() => {});
       }
-      return null;
+      return { ok: false, reason: 'refresh_rejected' };
     }
 
     const rotated: MiroVaultRecord = {
@@ -371,9 +401,22 @@ export async function getOrRefreshMiroVaultToken(
     };
 
     await saveMiroVaultToken(teamId, userId, rotated);
-    return toPublicToken(rotated);
+    return { ok: true, token: toPublicToken(rotated) };
   } finally {
     // Release lock only if we still own it
     await upstashCommand(['DEL', lockKey]).catch(() => {});
   }
+}
+
+/**
+ * Returns a valid Miro access token for `(teamId, userId)`, or `null` if unavailable.
+ */
+export async function getOrRefreshMiroVaultToken(
+  teamId: string,
+  userId: string,
+  clientId: string,
+  clientSecret: string
+): Promise<MiroVaultPublicToken | null> {
+  const res = await getOrRefreshMiroVaultTokenDetailed(teamId, userId, clientId, clientSecret);
+  return res.ok ? res.token : null;
 }

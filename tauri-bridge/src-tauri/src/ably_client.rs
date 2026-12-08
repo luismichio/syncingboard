@@ -682,7 +682,7 @@ pub fn spawn_ably_control_supervisor(
                 .query_pairs_mut()
                 .append_pair("accessToken", &token)
                 .append_pair("format", "json")
-                .append_pair("v", "1.2");
+                .append_pair("v", "6");
 
             let ws_stream = match connect_async(ws_url.as_str()).await {
                 Ok((stream, _)) => stream,

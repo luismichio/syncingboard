@@ -204,9 +204,15 @@ ${HTML_HEAD}
     }
 
     const { access_token, refresh_token, expires_in, team_id, user_id } = data;
-    const expiresAt = Date.now() + (expires_in || 3600) * 1000;
     const accessTokenStr = typeof access_token === 'string' ? access_token : '';
     const refreshTokenStr = typeof refresh_token === 'string' ? refresh_token : '';
+    const expiresInSec =
+      typeof expires_in === 'number' && Number.isFinite(expires_in) && expires_in > 0
+        ? expires_in
+        : !refreshTokenStr
+          ? 365 * 24 * 3600 // Non-expiring Miro token (Miro app has "Expire user authorization token" disabled)
+          : 3600;
+    const expiresAt = Date.now() + expiresInSec * 1000;
     const teamIdStr =
       typeof team_id === 'string'
         ? team_id.trim()

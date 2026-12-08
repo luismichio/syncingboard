@@ -11,6 +11,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+## [0.18.5] - 2026-12-08
+
+### Fixed
+- **SyncingBridge Window Reopen & Tray Icon Visibility (`tauri-bridge/src-tauri/src/lib.rs`)** — fixed macOS Dock click reopening (`RunEvent::Reopen`), restored the full-color tray icon on Windows/Linux (so it stays visible on dark taskbars while keeping the adaptive monochrome template icon on macOS), added `unminimize()` + fallback window lookup, and separated left-click (show window on Windows/Linux) from right-click menu.
+- **Native Rust Ably Protocol Version (`tauri-bridge/src-tauri/src/ably_client.rs`)** — upgraded the native Rust Ably Realtime WebSocket query parameter from deprecated `v=1.2` to `v=6` (matching `ably@2.24.0`), fixing `Ably action 9 (This protocol version is no longer supported)`.
+- **Miro Non-Expiring OAuth Token & Granular Vault Diagnostics (`src/app/api/oauth/miro/callback/route.ts`, `src/lib/miroTokenVault.ts`, `src/app/api/oauth/miro/vault/route.ts`)** — stopped artificially expiring non-expiring Miro OAuth tokens (when Miro omits `expires_in` and `refresh_token`) after 1 hour, and expanded `/api/oauth/miro/vault` `404` reasons to distinguish `no_record`, `decrypt_failed`, `expired_no_refresh_token`, and `refresh_rejected`.
+
 ## [0.18.4] - 2026-12-08
 
 ### Added
