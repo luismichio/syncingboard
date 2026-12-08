@@ -67,7 +67,7 @@ SyncingBoard is deliberately built as a stateless proxy engine for key technical
 | **Figma / Miro / GitHub Login (OAuth)** | Any browser | Browser or Desktop | **Shipped** (Stateless OAuth polling) |
 | **GitHub Docs-as-Code Text Sync** | Public & Private GitHub `.md` | Miro, FigJam & Penpot | **Shipped** (In-place text/sticky/shape sync + Section switcher + Penpot `getRange` styling) |
 | **Zero-Cloud Local Sync & Large Images (>4.5MB)** | Figma Desktop | Miro Desktop | **Shipped** (via SyncingBridge — 50 MB limit, 0 Figma REST / Vercel / Ably calls) |
-| **Configurable Global Shortcuts** | Figma Desktop | Miro Desktop | **Shipped** (via SyncingBridge — `Ctrl/Cmd+Alt+Shift+I/R/S`) |
+| **Configurable Global Shortcuts** | Figma Desktop | Miro Desktop | **Shipped** (via SyncingBridge — `Ctrl+Alt+Shift+I/R/S`, `Cmd+Opt+Shift+I/R/S` on macOS) |
 | **Adobe UXP / Local LLMs / Two-Way Sync** | Desktop apps | Browser or Desktop | **Planned** (SyncingBridge capability extender) |
 
 ---
