@@ -113,12 +113,12 @@ Pairing ID:  [ ???????????????? ]  [ Reveal ]  [ Copy ]
 
 For power users running **Figma Desktop** and **Miro Desktop**, the optional **SyncingBridge** (Tauri v2) desktop app replaces the cloud relay with a local Rust broker on `localhost:4401`:
 
-* **Zero-Cloud Figma Pipeline:** Exports open Figma frames locally via `node.exportAsync()` (0 Figma REST API calls, bypassing Figma's Starter 20/month REST cap) and uploads directly to Miro REST API v2 from Rust (0 Vercel calls, 50 MB payload limit).
-* **Multi-Frame Batch Import (Bridge-Only):** Select multiple separated frames in Figma Desktop (up to **50 frames**) and place them all onto Miro in one click or `Ctrl/Cmd+Alt+Shift+I` shortcut, preserving their exact relative Figma layout via `absoluteBoundingBox` and deduplicating nested child selections. Community Cloud remains restricted to 1 frame per import to protect Cloud quotas.
+* **Zero-Cloud Figma Pipeline & Byte-Hash Skip:** Exports open Figma frames locally via `node.exportAsync()` (0 Figma REST API calls, bypassing Figma's Starter 20/month REST cap) and uploads directly to Miro REST API v2 from Rust (0 Vercel calls, 50 MB payload limit). FNV-1a content fingerprinting skips unchanged frames automatically (**0 Miro API credits** and **0 network bytes**).
+* **Single-Command Multi-Frame Batch Import & Sync (Bridge-Only):** Select multiple separated frames in Figma Desktop (up to **50 frames**) and import or sync them all in a single Rust batch pipeline (`batch-create-images` / `batch-sync-images`) with one click or `Ctrl+Alt+Shift+I` (`Cmd+Opt+Shift+I` on macOS), preserving exact relative Figma layout via `absoluteBoundingBox` and deduplicating nested child selections. Community Cloud remains restricted to 1 frame per import to protect Cloud quotas.
 * **Simultaneous Multi-File Figma Sync:** Keep multiple Figma Desktop files connected to SyncingBridge at once without transferring sessions; SyncingBridge waits for the owning Figma tab to finish `exportAsync()`.
 * **Hybrid Dual-Transport:** Figma Desktop runs locally over SyncingBridge (up to **50 frames per batch**), while Penpot Web automatically uses Ably Cloud Relay (up to **3 frames per batch**) side by side with zero cross-talk.
 * **Live Figma Auto-Detect:** Clicking any frame in Figma Desktop updates Miro's **Import → Figma** tab automatically in real time — no manual "Detect" click needed.
-* **Configurable Global Shortcuts:** Trigger **Import** (`Ctrl/Cmd+Alt+Shift+I`), **Replace** (`Ctrl/Cmd+Alt+Shift+R`, disabled when >1 Figma frame is selected), or **Sync** (`Ctrl/Cmd+Alt+Shift+S`) directly from Figma or Miro without touching the sidebar. Click any shortcut box in **SyncingBridge → Settings** to record custom bindings.
+* **Configurable Global Shortcuts:** Trigger **Import** (`Ctrl+Alt+Shift+I` / `Cmd+Opt+Shift+I`), **Replace** (`Ctrl+Alt+Shift+R` / `Cmd+Opt+Shift+R`, disabled when >1 Figma frame is selected), or **Sync** (`Ctrl+Alt+Shift+S` / `Cmd+Opt+Shift+S`) directly from Figma or Miro without touching the sidebar. Click any shortcut box in **SyncingBridge → Settings** to record custom bindings.
 
 ---
 
