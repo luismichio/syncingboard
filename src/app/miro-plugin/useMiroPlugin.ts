@@ -328,6 +328,7 @@ export function useMiroPlugin(propagate: boolean = false, preserveSize: boolean 
     setSelectedItems: setRawSelectedItems,
     isSyncing,
     syncStatus,
+    setSyncStatus: updateSyncStatus,
     figmaInput,
     figmaNodeInfo,
     figmaBatchNodes,
