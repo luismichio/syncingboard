@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { useMiroPlugin } from './useMiroPlugin';
 import { SyncedImage } from './useMiroSelection';
 import { PLAN } from '@/lib/version';
+import { getValidToken } from '@/lib/tokens';
 import { getOrCreatePairingId, rotatePairingId } from '@/lib/sync/pairingId';
 import { heartbeatRelaySession, releaseLocalRelaySession, setRelayIdentity, sha256Hex, subscribeRelayLive } from '@/lib/sync/companionRelayClient';
 import { AppHeader } from './components/AppHeader';
@@ -77,6 +78,7 @@ export default function MiroPluginPage() {
     handleDeselectGroup,
     isSyncing,
     syncStatus,
+    setSyncStatus,
     figmaInput,
     figmaNodeInfo,
     figmaBatchNodes,
@@ -531,28 +533,60 @@ export default function MiroPluginPage() {
     nodeId: string,
     platform: 'figma' | 'penpot'
   ): Promise<void> => {
-    if (platform !== 'figma' || !figmaToken) return;
+    if (platform !== 'figma') return;
     try {
+      const freshFigmaToken = (await getValidToken('figma')) || figmaToken;
+      if (!freshFigmaToken) {
+        setSyncStatus(
+          'Connect Figma in Settings to refresh names directly, or click Sync via SyncingBridge.',
+          'info'
+        );
+        return;
+      }
+
+      setSyncStatus('Refreshing frame name from Figma...', 'progress');
       const res = await fetch(
         `/api/figma/node-info?fileKey=${encodeURIComponent(fileKey)}&nodeId=${encodeURIComponent(nodeId)}`,
-        { headers: { Authorization: `Bearer ${figmaToken}` } }
+        { headers: { Authorization: `Bearer ${freshFigmaToken}` } }
       );
-      if (!res.ok) return;
-      const data = await res.json();
-      if (!data.name) return;
+      if (!res.ok) {
+        const errData = (await res.json().catch(() => ({}))) as { error?: string };
+        setSyncStatus(
+          `Name refresh failed (HTTP ${res.status}): ${errData.error || 'Reconnect Figma in Settings or use Sync.'}`,
+          'error'
+        );
+        return;
+      }
+      const data = (await res.json()) as { name?: string };
+      if (!data.name) {
+        setSyncStatus('Could not resolve frame name from Figma.', 'error');
+        return;
+      }
 
-      const newName: string = data.name;
+      const newName = data.name;
 
       if (typeof window !== 'undefined' && window.miro) {
         const miro = window.miro;
         const selection = await miro.board.getSelection();
         for (const item of selection) {
-          if (item.type === 'image' && item.title) {
-            const tag = 'FigmaSync';
-            if (item.title.includes(`[${tag}|${fileKey}|${nodeId}]`)) {
-              item.title = `${newName} [${tag}|${fileKey}|${nodeId}]`;
-              await item.sync();
+          if (item.type !== 'image') continue;
+          const tag = 'FigmaSync';
+          const metaAll = (await item.getMetadata?.().catch(() => ({}))) as Record<string, unknown> | undefined;
+          const syncMeta = metaAll?.syncingboard as Record<string, unknown> | undefined;
+          const matchesTitle = Boolean(item.title && item.title.includes(`[${tag}|${fileKey}|${nodeId}]`));
+          const matchesMeta = syncMeta?.fileKey === fileKey && syncMeta?.nodeId === nodeId;
+          if (matchesTitle || matchesMeta) {
+            item.title = `${newName} [${tag}|${fileKey}|${nodeId}]`;
+            if (item.setMetadata) {
+              await item.setMetadata('syncingboard', {
+                ...(syncMeta || {}),
+                fileKey,
+                nodeId,
+                nodeName: newName,
+                platform: 'figma',
+              });
             }
+            await item.sync();
           }
         }
       }
@@ -568,8 +602,11 @@ export default function MiroPluginPage() {
             : item
         )
       );
-    } catch (err) {
+      setSyncStatus(`✓ Updated frame name to "${newName}"`, 'success');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
       console.error('Failed to refresh node name:', err);
+      setSyncStatus(`Failed to refresh frame name: ${msg}`, 'error');
     }
   };
 

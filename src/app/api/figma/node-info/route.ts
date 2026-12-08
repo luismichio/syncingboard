@@ -57,8 +57,14 @@ async function handler(request: Request) {
       return NextResponse.json({ name: 'Pasted Screen' });
     }
 
-    const data = await response.json();
-    const node = data.nodes?.[nodeId]?.document;
+    const data = (await response.json()) as {
+      nodes?: Record<string, { document?: { name?: string } }>;
+    };
+    const colonNodeId = nodeId.replace(/-/g, ':');
+    const node =
+      data.nodes?.[nodeId]?.document ??
+      data.nodes?.[colonNodeId]?.document ??
+      Object.values(data.nodes ?? {})[0]?.document;
     const name = node?.name || 'Pasted Screen';
 
     return NextResponse.json({
