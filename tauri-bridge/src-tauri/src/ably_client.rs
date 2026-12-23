@@ -187,6 +187,53 @@ async fn handle_bridge_command(
                 )
                 .await;
         }
+        "node-info" => {
+            let Some(node_id) = cmd.node_id else {
+                send_resp(serde_json::json!({
+                    "ok": false,
+                    "error": "Missing required node-info nodeId parameter",
+                }));
+                return;
+            };
+            let payload = serde_json::json!({
+                "id": req_id,
+                "action": "node-info",
+                "fileKey": cmd.file_key,
+                "shapeId": node_id,
+                "client": "miro",
+            });
+            match request_local_internal(&state, &pairing_id, payload, Some(10_000)).await {
+                Ok(res) => {
+                    let export_err = res.get("error").and_then(|v| v.as_str());
+                    let resolved_name = res
+                        .get("data")
+                        .and_then(|d| d.get("name"))
+                        .and_then(|v| v.as_str())
+                        .or_else(|| res.get("name").and_then(|v| v.as_str()))
+                        .unwrap_or("")
+                        .to_string();
+                    if export_err.is_some() || resolved_name.is_empty() {
+                        send_resp(serde_json::json!({
+                            "ok": false,
+                            "fallbackToCloud": true,
+                            "error": export_err.unwrap_or("Frame not found in open Figma file"),
+                        }));
+                    } else {
+                        send_resp(serde_json::json!({
+                            "ok": true,
+                            "data": { "name": resolved_name, "local": true },
+                        }));
+                    }
+                }
+                Err(err) => {
+                    send_resp(serde_json::json!({
+                        "ok": false,
+                        "fallbackToCloud": true,
+                        "error": err,
+                    }));
+                }
+            }
+        }
         "select" => {
             let local_payload = serde_json::json!({
                 "id": req_id,

@@ -1,6 +1,5 @@
 import Link from "next/link";
 import ThemeToggle from "@/components/ThemeToggle";
-import CookieSettingsButton from "@/components/CookieSettingsButton";
 import { VERSION } from "@/lib/version";
 
 export default function Home() {
@@ -17,7 +16,6 @@ export default function Home() {
           </svg>
           <span>Privacy</span>
         </Link>
-        <CookieSettingsButton />
         <ThemeToggle />
       </div>
 

@@ -504,6 +504,23 @@ export function initCompanionRuntime(options: CompanionRuntimeOptions): void {
           },
           '*'
         );
+      } else if (command.action === 'node-info') {
+        const reqId = command.id;
+        pendingRequests.track(reqId);
+        const targetShapeId =
+          (typeof cmdRecord.shapeId === 'string' ? cmdRecord.shapeId : null) ||
+          (typeof cmdRecord.nodeId === 'string' ? cmdRecord.nodeId : null) ||
+          currentNodeId;
+        const fileKeyVal = typeof cmdRecord.fileKey === 'string' ? cmdRecord.fileKey : undefined;
+        window.parent.postMessage(
+          {
+            action: 'node-info',
+            shapeId: targetShapeId,
+            fileKey: fileKeyVal,
+            requestId: reqId,
+          },
+          '*'
+        );
       }
     }
   }

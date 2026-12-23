@@ -6,7 +6,7 @@ import { SyncedImage } from './useMiroSelection';
 import { PLAN } from '@/lib/version';
 import { getValidToken } from '@/lib/tokens';
 import { getOrCreatePairingId, rotatePairingId } from '@/lib/sync/pairingId';
-import { heartbeatRelaySession, releaseLocalRelaySession, setRelayIdentity, sha256Hex, subscribeRelayLive } from '@/lib/sync/companionRelayClient';
+import { fetchFigmaNodeNameLocally, heartbeatRelaySession, releaseLocalRelaySession, setRelayIdentity, sha256Hex, subscribeRelayLive } from '@/lib/sync/companionRelayClient';
 import { AppHeader } from './components/AppHeader';
 import { TabNav } from './components/TabNav';
 import { BoardStatusFooter } from './components/BoardStatusFooter';
@@ -535,35 +535,50 @@ export default function MiroPluginPage() {
   ): Promise<void> => {
     if (platform !== 'figma') return;
     try {
-      const freshFigmaToken = (await getValidToken('figma')) || figmaToken;
-      if (!freshFigmaToken) {
-        setSyncStatus(
-          'Connect Figma in Settings to refresh names directly, or click Sync via SyncingBridge.',
-          'info'
-        );
-        return;
+      let newName: string | null = null;
+
+      // 1. Try SyncingBridge locally first (0 Figma REST API calls, no rate limit)
+      if (useTauri && pairingId) {
+        setSyncStatus('Refreshing frame name via SyncingBridge...', 'progress');
+        const localInfo = await fetchFigmaNodeNameLocally(pairingId, { fileKey, nodeId });
+        if (localInfo?.name) {
+          newName = localInfo.name;
+        }
       }
 
-      setSyncStatus('Refreshing frame name from Figma...', 'progress');
-      const res = await fetch(
-        `/api/figma/node-info?fileKey=${encodeURIComponent(fileKey)}&nodeId=${encodeURIComponent(nodeId)}`,
-        { headers: { Authorization: `Bearer ${freshFigmaToken}` } }
-      );
-      if (!res.ok) {
-        const errData = (await res.json().catch(() => ({}))) as { error?: string };
-        setSyncStatus(
-          `Name refresh failed (HTTP ${res.status}): ${errData.error || 'Reconnect Figma in Settings or use Sync.'}`,
-          'error'
-        );
-        return;
-      }
-      const data = (await res.json()) as { name?: string };
-      if (!data.name) {
-        setSyncStatus('Could not resolve frame name from Figma.', 'error');
-        return;
-      }
+      // 2. Fall back to Figma Cloud REST API if Bridge is off or frame isn't in an open file
+      if (!newName) {
+        const freshFigmaToken = (await getValidToken('figma')) || figmaToken;
+        if (!freshFigmaToken) {
+          setSyncStatus(
+            useTauri
+              ? 'Frame not found in open Figma file — open it in Figma or connect Figma OAuth in Settings.'
+              : 'Connect Figma in Settings to refresh names directly, or enable SyncingBridge.',
+            'info'
+          );
+          return;
+        }
 
-      const newName = data.name;
+        setSyncStatus('Refreshing frame name from Figma Cloud...', 'progress');
+        const res = await fetch(
+          `/api/figma/node-info?fileKey=${encodeURIComponent(fileKey)}&nodeId=${encodeURIComponent(nodeId)}`,
+          { headers: { Authorization: `Bearer ${freshFigmaToken}` } }
+        );
+        if (!res.ok) {
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          setSyncStatus(
+            `Name refresh failed (HTTP ${res.status}): ${errData.error || 'Reconnect Figma in Settings or use SyncingBridge.'}`,
+            'error'
+          );
+          return;
+        }
+        const data = (await res.json()) as { name?: string };
+        if (!data.name) {
+          setSyncStatus('Could not resolve frame name from Figma.', 'error');
+          return;
+        }
+        newName = data.name;
+      }
 
       if (typeof window !== 'undefined' && window.miro) {
         const miro = window.miro;

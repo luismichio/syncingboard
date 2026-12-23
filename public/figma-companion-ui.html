@@ -732,7 +732,7 @@
   function isRelayCommand(data) {
     if (!data || typeof data !== "object") return false;
     const obj = data;
-    return typeof obj.id === "string" && (obj.action === "select" || obj.action === "export");
+    return typeof obj.id === "string" && (obj.action === "select" || obj.action === "export" || obj.action === "node-info");
   }
   function isRelayCompanionEvent(data) {
     if (!data || typeof data !== "object") return false;
@@ -1417,6 +1417,20 @@
               requestId: reqId,
               format: formatVal,
               scale: scaleVal
+            },
+            "*"
+          );
+        } else if (command.action === "node-info") {
+          const reqId = command.id;
+          pendingRequests.track(reqId);
+          const targetShapeId = (typeof cmdRecord.shapeId === "string" ? cmdRecord.shapeId : null) || (typeof cmdRecord.nodeId === "string" ? cmdRecord.nodeId : null) || currentNodeId;
+          const fileKeyVal = typeof cmdRecord.fileKey === "string" ? cmdRecord.fileKey : void 0;
+          window.parent.postMessage(
+            {
+              action: "node-info",
+              shapeId: targetShapeId,
+              fileKey: fileKeyVal,
+              requestId: reqId
             },
             "*"
           );

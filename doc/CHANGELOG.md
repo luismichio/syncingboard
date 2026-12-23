@@ -11,6 +11,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Changed
+- **Cookieless Vercel Web Analytics & Static Edge Caching (`src/app/layout.tsx`, `src/components/PublicAnalytics.tsx`, `src/app/api/bridge/health/route.ts`, `doc/privacy.md`)** — replaced Google Analytics (GA4) and the cookie consent banner with cookieless `@vercel/analytics` (strictly excluded from `/miro-plugin` and `/figjam-mirror` iframes), removed dynamic `headers()` from the root layout so `/` and `/docs/*` prerender as static Edge-cached pages, and updated `/api/bridge/health` to return `200 { reachable: false }` on hosted Vercel serverless instead of `503` noise.
+
+### Added
+- **Zero-Cloud Frame Name Refresh via SyncingBridge (`figma-plugin/code.js`, `src/companion-core/runtime.ts`, `tauri-bridge/src-tauri/src/ably_client.rs`, `src/lib/sync/companionRelayClient.ts`, `src/app/miro-plugin/page.tsx`)** — added a lightweight `node-info` command so clicking the **Refresh frame name** icon in Miro queries the open Figma file locally via SyncingBridge (**0 Figma REST API calls**, no rate limit), falling back to `/api/figma/node-info` only when Bridge is disabled or the file is closed.
+
 ### Fixed
 - **Live Frame Name Refresh & Metadata Namespace on SyncingBridge (`src/app/miro-plugin/useMiroSelection.ts`, `src/app/miro-plugin/useMiroSync.ts`, `src/app/miro-plugin/useFigmaImporter.ts`)** — refreshed the Miro Sync tab selection automatically upon sync completion (`syncingboard:sync-complete`) so renamed Figma/Penpot/GitHub frames update immediately in the sidebar UI, and fixed Ably Bridge single/batch imports to write widget metadata under the canonical `'syncingboard'` namespace.
 
