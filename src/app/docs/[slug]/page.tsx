@@ -14,7 +14,6 @@ import TOC from "@/components/docs/TOC";
 import MermaidHydrator from "@/components/docs/MermaidHydrator";
 import CodeCopyHydrator from "@/components/docs/CodeCopyHydrator";
 import VideoTabs from "@/components/docs/VideoTabs";
-import CookieSettingsButton from "@/components/CookieSettingsButton";
 import ThemeToggle from "@/components/ThemeToggle";
 
 import type { Node } from "unist";
@@ -375,7 +374,6 @@ export default async function DocPage(props: { params: Promise<{ slug: string }>
               </svg>
               <span>AGPLv3 License</span>
             </Link>
-            <CookieSettingsButton />
             <ThemeToggle />
           </div>
           <a href="https://github.com/luismichio/syncingboard" target="_blank" rel="noreferrer" className="hover:text-text-page transition">

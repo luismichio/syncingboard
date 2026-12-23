@@ -19,6 +19,15 @@ export async function GET(request?: Request) {
     );
   }
 
+  // Hosted Vercel serverless functions cannot reach a user's local 127.0.0.1 loopback.
+  // Return HTTP 200 with reachable: false so hosted probes do not burn 2s timeouts or trigger 5XX telemetry noise.
+  if (process.env.VERCEL === '1') {
+    return NextResponse.json(
+      { status: 'unreachable', reachable: false, reason: 'hosted_serverless' },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
   try {
     const res = await fetch(`${origin}/health`, {
       method: 'GET',
@@ -30,13 +39,13 @@ export async function GET(request?: Request) {
       return NextResponse.json(data);
     }
     return NextResponse.json(
-      { error: 'Bridge returned non-200 status' },
-      { status: res.status }
+      { status: 'unreachable', reachable: false, upstreamStatus: res.status },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
   } catch {
     return NextResponse.json(
-      { error: `SyncingBridge is unreachable on 127.0.0.1:${port}` },
-      { status: 503 }
+      { status: 'unreachable', reachable: false, error: `SyncingBridge is unreachable on 127.0.0.1:${port}` },
+      { status: 200, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 }

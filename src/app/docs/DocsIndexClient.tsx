@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { DocCard } from '@/components/docs/DocCard';
 import { DocSectionHeader } from '@/components/docs/DocSectionHeader';
 import { DocSearchInput } from '@/components/docs/DocSearchInput';
-import CookieSettingsButton from '@/components/CookieSettingsButton';
 import ThemeToggle from '@/components/ThemeToggle';
 import { VersionStamp } from '@/components/VersionStamp';
 
@@ -400,7 +399,6 @@ export function DocsIndexClient({ docs }: DocsIndexClientProps) {
               </svg>
               <span>AGPLv3 License</span>
             </Link>
-            <CookieSettingsButton />
             <ThemeToggle />
           </div>
           <a

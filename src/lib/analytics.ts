@@ -1,28 +1,8 @@
-const GA_MEASUREMENT_ID = 'G-Q4W94QDWWC';
-
 /**
- * Fire a Google Analytics event if gtag is loaded.
+ * Analytics event hook (intentionally a no-op — SyncingBoard uses cookieless
+ * Vercel Web Analytics strictly on public landing/docs pages and performs zero
+ * event tracking inside Miro or FigJam plugin iframes).
  */
-export function trackEvent(action: string, label?: string, value?: number): void {
-  if (typeof window === 'undefined' || typeof window.gtag !== 'function') {
-    return;
-  }
-
-  const payload: {
-    event_label?: string;
-    value?: number;
-    send_to: string;
-  } = {
-    send_to: GA_MEASUREMENT_ID,
-  };
-
-  if (label !== undefined) {
-    payload.event_label = label;
-  }
-
-  if (typeof value === 'number') {
-    payload.value = value;
-  }
-
-  window.gtag('event', action, payload);
+export function trackEvent(_action: string, _label?: string, _value?: number): void {
+  // No-op: plugin iframes remain completely untracked.
 }
